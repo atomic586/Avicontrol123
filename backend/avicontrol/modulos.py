@@ -4,6 +4,31 @@ El backend es la fuente de verdad; el frontend tiene un espejo en config/modulos
 """
 
 MODULOS_DISPONIBLES = {
+    # ============================================
+    # MÓDULOS SIEMPRE ACTIVOS (obligatorios)
+    # ============================================
+    "granjas": {
+        "nombre": "Granjas",
+        "descripcion": "Gestión de granjas, galpones y lotes.",
+        "obligatorio": True,
+        "default": True,
+    },
+    "comercializacion": {
+        "nombre": "Comercialización",
+        "descripcion": "Productos, clientes, pedidos y ventas.",
+        "obligatorio": True,
+        "default": True,
+    },
+    "administracion": {
+        "nombre": "Administración",
+        "descripcion": "Usuarios, reportes y configuración.",
+        "obligatorio": True,
+        "default": True,
+    },
+
+    # ============================================
+    # MÓDULOS ACTIVABLES
+    # ============================================
     "sanidad": {
         "nombre": "Sanidad + Bioseguridad",
         "descripcion": "Vacunas, tratamientos, limpieza, control de roedores.",
@@ -21,6 +46,12 @@ MODULOS_DISPONIBLES = {
         "descripcion": "Gestión de gallinaza.",
         "obligatorio": False,
         "default": True,
+    },
+    "ambiente": {
+        "nombre": "Bioseguridad y Ambiente",
+        "descripcion": "Temperatura, humedad y consumo de agua por galpón.",
+        "obligatorio": False,
+        "default": False,
     },
     "reportes_avanzados": {
         "nombre": "Reportes Avanzados",
@@ -78,6 +109,7 @@ MODULOS_DISPONIBLES = {
     },
 }
 
+# Estos módulos se activan automáticamente en cualquier granja
 MODULOS_SIEMPRE_ACTIVOS = {"granjas", "comercializacion", "administracion"}
 
 MODULOS_DEFAULT = [
@@ -90,12 +122,22 @@ MODULOS_OBLIGATORIOS = {
 
 
 def normalizar_modulos(codigos):
-    """Valida, deduplica y fuerza los módulos obligatorios."""
+    """Valida, deduplica y fuerza los módulos obligatorios y siempre activos."""
     if codigos is None:
         return list(MODULOS_DEFAULT)
+    
+    # Filtrar solo los que existen en el catálogo
     codigos = [c for c in codigos if c in MODULOS_DISPONIBLES]
+    
+    # Forzar obligatorios
     for obligatorio in MODULOS_OBLIGATORIOS:
         if obligatorio not in codigos:
             codigos.append(obligatorio)
-    # orden estable según catálogo
+    
+    # Forzar siempre activos
+    for siempre in MODULOS_SIEMPRE_ACTIVOS:
+        if siempre not in codigos:
+            codigos.append(siempre)
+    
+    # Orden estable según catálogo
     return [c for c in MODULOS_DISPONIBLES if c in codigos]

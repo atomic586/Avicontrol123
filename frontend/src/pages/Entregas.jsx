@@ -1,19 +1,37 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import {
-  Truck, Phone, MapPin, Search, CalendarDays, ClipboardList,
+  Truck, Package, CheckCircle, Clock, MapPin, User,
+  Phone, Calendar, ChevronRight, AlertCircle
 } from "lucide-react";
+import dayjs from "dayjs";
 
-const PEDIDOS_PARA_ENTREGA = gql`
-  query PedidosParaEntrega {
-    pedidos {
+// ============================================================
+// QUERIES
+// ============================================================
+const GET_PEDIDOS_ENTREGA = gql`
+  query GetPedidosEntrega($fecha: Date) {
+    pedidos(fecha: $fecha) {
       id
+      fechaPedido
       estado
       estadoEntrega
       total
-      fechaPedido
-      cliente { nombres apellidos telefono direccion }
+      cliente {
+        id
+        nombres
+        apellidos
+        telefono
+        direccion
+      }
+      detalles {
+        id
+        cantidad
+        producto {
+          nombre
+        }
+      }
     }
   }
 `;
@@ -27,153 +45,262 @@ const CAMBIAR_ESTADO_ENTREGA = gql`
   }
 `;
 
-const ESTADOS = [
-  { value: "pendiente", label: "Pendiente", badge: "bg-amber-100 text-amber-800" },
-  { value: "preparando", label: "Preparando", badge: "bg-blue-100 text-blue-800" },
-  { value: "en_ruta", label: "En ruta", badge: "bg-violet-100 text-violet-800" },
-  { value: "entregado", label: "Entregado", badge: "bg-green-100 text-green-800" },
-];
-
-const fechaVisible = (fecha) => {
-  if (!fecha) return "Sin fecha";
-  return new Date(`${fecha}T00:00:00`).toLocaleDateString("es-BO", {
-    day: "2-digit", month: "short", year: "numeric",
-  });
+// ============================================================
+// CONFIGURACIÓN DE ESTADOS
+// ============================================================
+const ESTADOS = {
+  pendiente: {
+    label: "Pendiente",
+    icon: Clock,
+    color: "text-gray-500",
+    bg: "bg-gray-100",
+    border: "border-gray-300",
+    next: "preparando",
+  },
+  preparando: {
+    label: "Preparando",
+    icon: Package,
+    color: "text-blue-500",
+    bg: "bg-blue-50",
+    border: "border-blue-300",
+    next: "en_ruta",
+  },
+  en_ruta: {
+    label: "En Ruta",
+    icon: Truck,
+    color: "text-orange-500",
+    bg: "bg-orange-50",
+    border: "border-orange-300",
+    next: "entregado",
+  },
+  entregado: {
+    label: "Entregado",
+    icon: CheckCircle,
+    color: "text-green-500",
+    bg: "bg-green-50",
+    border: "border-green-300",
+    next: null,
+  },
 };
 
+// ============================================================
+// COMPONENTE PRINCIPAL
+// ============================================================
 export default function Entregas() {
-  const { data, loading, error, refetch } = useQuery(PEDIDOS_PARA_ENTREGA, { fetchPolicy: "network-only" });
-  const [cambiarEstado, { loading: guardando }] = useMutation(CAMBIAR_ESTADO_ENTREGA);
-  const [busqueda, setBusqueda] = useState("");
-  const [estadoFiltro, setEstadoFiltro] = useState("");
-  const [pedidoActualizando, setPedidoActualizando] = useState(null);
-  const [errorAccion, setErrorAccion] = useState("");
-  const [mensaje, setMensaje] = useState("");
+  const [fecha, setFecha] = useState(new Date().toISOString().split("T")[0]);
+  const [filtroEstado, setFiltroEstado] = useState("todos");
 
-  const handleCambiar = async (id, nuevoEstado) => {
-    setPedidoActualizando(id);
-    setErrorAccion("");
-    setMensaje("");
-    try {
-      await cambiarEstado({ variables: { id, estadoEntrega: nuevoEstado } });
-      await refetch();
-      const estado = ESTADOS.find((item) => item.value === nuevoEstado);
-      setMensaje(`Pedido #${id} actualizado a “${estado?.label || nuevoEstado}”.`);
-    } catch (err) {
-      setErrorAccion(err.message);
-    } finally {
-      setPedidoActualizando(null);
+  const { data, loading, refetch } = useQuery(GET_PEDIDOS_ENTREGA, {
+    variables: { fecha },
+    fetchPolicy: "cache-and-network",
+  });
+
+  const [cambiarEstado] = useMutation(CAMBIAR_ESTADO_ENTREGA, {
+    onCompleted: () => refetch(),
+  });
+
+  const pedidos = data?.pedidos || [];
+
+  const pedidosFiltrados = useMemo(() => {
+    if (filtroEstado === "todos") return pedidos;
+    return pedidos.filter((p) => p.estadoEntrega === filtroEstado);
+  }, [pedidos, filtroEstado]);
+
+  const conteos = {
+    pendiente: pedidos.filter((p) => p.estadoEntrega === "pendiente").length,
+    preparando: pedidos.filter((p) => p.estadoEntrega === "preparando").length,
+    en_ruta: pedidos.filter((p) => p.estadoEntrega === "en_ruta").length,
+    entregado: pedidos.filter((p) => p.estadoEntrega === "entregado").length,
+  };
+
+  const handleAvanzar = (pedido) => {
+    const estadoActual = ESTADOS[pedido.estadoEntrega];
+    if (!estadoActual?.next) return;
+    if (
+      window.confirm(
+        `¿Marcar pedido de ${pedido.cliente.nombres} como "${ESTADOS[estadoActual.next].label}"?`
+      )
+    ) {
+      cambiarEstado({
+        variables: { id: pedido.id, estadoEntrega: estadoActual.next },
+      });
     }
   };
 
-  const todosPedidos = (data?.pedidos ?? []).filter((pedido) => pedido.estado !== "anulado");
-  const pedidos = estadoFiltro
-    ? todosPedidos.filter((pedido) => pedido.estadoEntrega === estadoFiltro)
-    : todosPedidos;
-  const consulta = busqueda.trim().toLocaleLowerCase("es");
-  const pedidosFiltrados = pedidos.filter((pedido) => {
-    const nombre = `${pedido.cliente?.nombres ?? ""} ${pedido.cliente?.apellidos ?? ""}`.toLocaleLowerCase("es");
-    return !consulta || nombre.includes(consulta) || String(pedido.id).includes(consulta) || (pedido.cliente?.telefono ?? "").includes(consulta);
-  });
-
-  const conteos = ESTADOS.reduce((resultado, estado) => {
-    resultado[estado.value] = todosPedidos.filter((pedido) => pedido.estadoEntrega === estado.value).length;
-    return resultado;
-  }, {});
-
-  if (loading) return <div className="card py-12 text-center text-gray-500">Cargando entregas...</div>;
-  if (error) return <div className="card border border-red-200 bg-red-50 p-4 text-red-700">No se pudieron cargar las entregas: {error.message}</div>;
-
   return (
     <div className="space-y-6">
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
         <div>
-          <h1 className="flex items-center gap-3 text-3xl font-black tracking-tight text-dark md:text-4xl">
-            <Truck className="h-8 w-8 text-brand-500" /> Entregas
+          <h1 className="text-2xl font-black text-[var(--text-primary)] flex items-center gap-2">
+            <Truck className="w-7 h-7 text-[var(--accent)]" />
+            Reparto a Domicilio
           </h1>
-          <p className="mt-1 text-base font-medium text-gray-500">Organiza cada pedido por su etapa y actualiza su avance.</p>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Gestiona las entregas del día: pendientes, en ruta y entregadas.
+          </p>
         </div>
-      </header>
-
-      <div className="card flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-wrap gap-2" aria-label="Filtrar por etapa de entrega">
-          <button
-            onClick={() => setEstadoFiltro("")}
-            className={`rounded-lg px-3 py-2 text-sm font-bold transition-colors ${estadoFiltro === "" ? "bg-brand-500 text-white" : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"}`}
-          >Todos <span className={estadoFiltro === "" ? "ml-1 opacity-80" : "ml-1 text-gray-400"}>{todosPedidos.length}</span></button>
-          {ESTADOS.map((estado) => (
-            <button
-              key={estado.value}
-              onClick={() => setEstadoFiltro(estado.value)}
-              className={`rounded-lg px-3 py-2 text-sm font-bold transition-colors ${estadoFiltro === estado.value ? "bg-brand-500 text-white" : "border border-gray-200 bg-white text-gray-600 hover:bg-gray-50"}`}
-            >
-              {estado.label} <span className={estadoFiltro === estado.value ? "ml-1 opacity-80" : "ml-1 text-gray-400"}>{conteos[estado.value] || 0}</span>
-            </button>
-          ))}
-        </div>
-        <label className="relative block w-full lg:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-          <input
-            className="input-field py-2 pl-9"
-            value={busqueda}
-            onChange={(event) => setBusqueda(event.target.value)}
-            placeholder="Buscar cliente o pedido"
-            aria-label="Buscar por cliente, teléfono o número de pedido"
-          />
-        </label>
       </div>
 
-      {errorAccion && <div role="alert" className="card border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">No se pudo actualizar el estado: {errorAccion}</div>}
-      {mensaje && <div role="status" className="card border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-700">{mensaje}</div>}
-
-      {pedidosFiltrados.length === 0 ? (
-        <div className="card flex flex-col items-center py-10 text-center">
-          <ClipboardList className="mb-3 h-8 w-8 text-gray-400" />
-          <p className="font-bold text-dark">{consulta ? "No encontramos pedidos con esa búsqueda." : "No hay pedidos en esta etapa."}</p>
-          <p className="mt-1 text-sm text-gray-500">Los pedidos anulados no aparecen en Entregas.</p>
-        </div>
-      ) : (
-        <section className="card overflow-hidden p-0" aria-label="Pedidos para entrega">
-          <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
-            <p className="text-sm font-bold text-gray-500">{pedidosFiltrados.length} {pedidosFiltrados.length === 1 ? "pedido" : "pedidos"}</p>
-            <p className="hidden text-xs font-semibold text-gray-400 sm:block">Ordenados del más reciente</p>
+      {/* Filtros */}
+      <div className="bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
+        <div className="flex flex-wrap gap-3 items-center">
+          <div className="flex items-center gap-2">
+            <Calendar className="w-4 h-4 text-[var(--text-secondary)]" />
+            <input
+              type="date"
+              value={fecha}
+              onChange={(e) => setFecha(e.target.value)}
+              className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+            />
           </div>
-          <div className="divide-y divide-gray-100">
-            {pedidosFiltrados.map((pedido) => {
+          <div className="flex gap-2 ml-auto flex-wrap">
+            <button
+              onClick={() => setFiltroEstado("todos")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                filtroEstado === "todos"
+                  ? "bg-[var(--accent)] text-[var(--accent-text)]"
+                  : "bg-[var(--bg-main)] text-[var(--text-secondary)]"
+              }`}
+            >
+              Todos ({pedidos.length})
+            </button>
+            {Object.entries(ESTADOS).map(([key, config]) => {
+              const Icon = config.icon;
               return (
-                <article key={pedido.id} className="grid grid-cols-1 gap-3 px-4 py-3 transition-colors hover:bg-gray-50/70 sm:grid-cols-[minmax(170px,1.3fr)_minmax(170px,1.2fr)_minmax(110px,0.8fr)_minmax(100px,0.6fr)_minmax(150px,0.9fr)] sm:items-center sm:gap-4">
-                  <div className="min-w-0">
-                    <p className="truncate font-bold text-dark">{pedido.cliente?.nombres} {pedido.cliente?.apellidos}</p>
-                    <p className="mt-0.5 text-xs text-gray-500">Pedido #{pedido.id}</p>
-                  </div>
-                  <div className="min-w-0 space-y-1 text-xs text-gray-500">
-                    {pedido.cliente?.telefono && (
-                      <a className="flex items-center gap-1.5 font-semibold text-brand-700 hover:underline" href={`tel:${pedido.cliente.telefono}`}>
-                        <Phone className="h-3.5 w-3.5 shrink-0" />{pedido.cliente.telefono}
-                      </a>
-                    )}
-                    <p className="flex items-center gap-1.5 truncate"><MapPin className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{pedido.cliente?.direccion || "Sin dirección"}</span></p>
-                  </div>
-                  <div><span className="text-[10px] font-bold uppercase text-gray-400 sm:hidden">Fecha · </span><span className="text-sm text-gray-600">{fechaVisible(pedido.fechaPedido)}</span></div>
-                  <div className="font-black text-brand-700">Bs. {Number(pedido.total).toFixed(2)}</div>
-                  <label className="flex items-center gap-2 sm:justify-end">
-                    <span className="text-xs font-semibold text-gray-400 sm:sr-only">Etapa de entrega</span>
-                    <select
-                      className="input-field min-w-0 py-2 text-sm sm:max-w-40"
-                      value={pedido.estadoEntrega}
-                      disabled={guardando && pedidoActualizando === pedido.id}
-                      onChange={(event) => handleCambiar(pedido.id, event.target.value)}
-                      aria-label={`Actualizar entrega del pedido ${pedido.id}`}
-                    >
-                      {ESTADOS.map((opcion) => <option key={opcion.value} value={opcion.value}>{opcion.label}</option>)}
-                    </select>
-                  </label>
-                  {guardando && pedidoActualizando === pedido.id && <span className="text-xs text-gray-400 sm:col-span-5">Guardando cambio…</span>}
-                </article>
+                <button
+                  key={key}
+                  onClick={() => setFiltroEstado(key)}
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                    filtroEstado === key
+                      ? "bg-[var(--accent)] text-[var(--accent-text)]"
+                      : "bg-[var(--bg-main)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  {config.label} ({conteos[key]})
+                </button>
               );
             })}
           </div>
-        </section>
+        </div>
+      </div>
+
+      {/* Tablero */}
+      {loading ? (
+        <div className="p-8 text-center text-[var(--text-secondary)]">Cargando entregas...</div>
+      ) : pedidosFiltrados.length === 0 ? (
+        <div className="bg-[var(--bg-card)] p-12 rounded-2xl border border-[var(--border-color)] text-center">
+          <Truck className="w-12 h-12 mx-auto text-gray-400 mb-3" />
+          <p className="font-bold text-[var(--text-primary)]">
+            {filtroEstado === "todos"
+              ? "No hay pedidos para esta fecha"
+              : `No hay pedidos en estado "${ESTADOS[filtroEstado]?.label}"`}
+          </p>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">
+            Cambia la fecha o el filtro para ver otros pedidos.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          {pedidosFiltrados.map((pedido) => {
+            const config = ESTADOS[pedido.estadoEntrega] || ESTADOS.pendiente;
+            const Icon = config.icon;
+            return (
+              <div
+                key={pedido.id}
+                className={`bg-[var(--bg-card)] rounded-2xl border-2 ${config.border} p-4 hover:shadow-md transition-shadow`}
+              >
+                <div className="flex justify-between items-start mb-3">
+                  <div>
+                    <p className="text-xs font-bold text-[var(--text-secondary)] uppercase">
+                      Pedido #{pedido.id}
+                    </p>
+                    <p className="font-black text-[var(--text-primary)]">
+                      {pedido.cliente?.nombres} {pedido.cliente?.apellidos}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-1 rounded-full text-xs font-bold flex items-center gap-1 ${config.bg} ${config.color}`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    {config.label}
+                  </span>
+                </div>
+
+                <div className="space-y-2 text-sm mb-3">
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>{pedido.cliente?.telefono || "—"}</span>
+                  </div>
+
+                  {pedido.cliente?.direccion ? (
+                    <div className="flex items-start gap-2 p-2 bg-blue-50 border border-blue-200 rounded-lg">
+                      <MapPin className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                      <span className="text-sm font-medium text-blue-900">
+                        {pedido.cliente.direccion}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex items-start gap-2 p-2 bg-orange-50 border border-orange-200 rounded-lg">
+                      <AlertCircle className="w-4 h-4 text-orange-600 flex-shrink-0 mt-0.5" />
+                      <span className="text-sm font-medium text-orange-900">
+                        Sin dirección — preguntar al cliente
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <span>{dayjs(pedido.fechaPedido).format("DD/MM/YYYY")}</span>
+                  </div>
+                </div>
+
+                <div className="mb-3 pb-3 border-t border-[var(--border-color)] pt-2">
+                  <p className="text-xs font-bold text-[var(--text-secondary)] uppercase mb-1">
+                    Productos
+                  </p>
+                  <ul className="text-xs text-[var(--text-primary)] space-y-0.5">
+                    {pedido.detalles.slice(0, 3).map((d) => (
+                      <li key={d.id} className="flex justify-between">
+                        <span className="truncate">{d.producto.nombre}</span>
+                        <span className="font-bold ml-2">×{parseFloat(d.cantidad)}</span>
+                      </li>
+                    ))}
+                    {pedido.detalles.length > 3 && (
+                      <li className="text-[var(--text-secondary)] italic">
+                        +{pedido.detalles.length - 3} más
+                      </li>
+                    )}
+                  </ul>
+                </div>
+
+                <div className="flex justify-between items-center mb-3">
+                  <span className="text-xs font-bold text-[var(--text-secondary)] uppercase">
+                    Total
+                  </span>
+                  <span className="font-black text-[var(--accent)]">
+                    Bs. {parseFloat(pedido.total).toFixed(2)}
+                  </span>
+                </div>
+
+                {config.next ? (
+                  <button
+                    onClick={() => handleAvanzar(pedido)}
+                    className="w-full py-2 bg-[var(--accent)] text-[var(--accent-text)] font-bold text-sm rounded-xl hover:opacity-90 transition-opacity flex items-center justify-center gap-2"
+                  >
+                    Marcar como {ESTADOS[config.next].label}
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <div className="w-full py-2 bg-green-50 text-green-700 font-bold text-sm rounded-xl text-center flex items-center justify-center gap-2">
+                    <CheckCircle className="w-4 h-4" />
+                    Completado
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

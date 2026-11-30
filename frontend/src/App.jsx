@@ -1,3 +1,4 @@
+// src/App.jsx
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { ClienteAuthProvider, useClienteAuth } from "./auth/ClienteAuthContext";
@@ -29,7 +30,15 @@ import LoteDetalle from "./pages/LoteDetalle";
 import Granjas from "./pages/Granjas";
 import Productos from "./pages/Productos";
 import Aves from "./pages/Aves";
-import Sanidad from "./pages/Sanidad";                                    // ← NUEVO
+import Sanidad from "./pages/Sanidad";
+import Notificaciones from "./pages/Notificaciones";
+import Recibos from "./pages/Recibos";
+import Ambiente from "./pages/Ambiente";
+import Precios from "./pages/Precios";
+import POS from "./pages/POS";
+import Faenado from "./pages/Faenado";
+import Alimento from "./pages/Alimento"; // 👈 Fabricación de Alimento
+import Reparto from "./pages/Reparto";   // 👈 Reparto a Domicilio
 import { ModuloGate } from "./components/ModuloGate";
 import { ThemeProvider } from "./theme/ThemeContext";
 
@@ -72,10 +81,36 @@ function Rutas() {
       <Route path="/ventas" element={<RutaAdmin><Ventas /></RutaAdmin>} />
       <Route path="/proveedores" element={<RutaAdmin><Proveedores /></RutaAdmin>} />
       <Route path="/compras" element={<RutaAdmin><Compras /></RutaAdmin>} />
+      
+      {/* Rutas protegidas por módulos */}
       <Route path="/reportes" element={<RutaAdmin><ModuloGate codigo="reportes_avanzados"><Reportes /></ModuloGate></RutaAdmin>} />
       <Route path="/configuracion" element={<RutaAdmin><Configuracion /></RutaAdmin>} />
-      <Route path="/usuarios" element={<RutaAdmin><Usuarios /></RutaAdmin>} />
+      <Route path="/usuarios" element={<RutaAdmin><ModuloGate codigo="administracion"><Usuarios /></ModuloGate></RutaAdmin>} />
       <Route path="/productos" element={<RutaAdmin><Productos /></RutaAdmin>} />
+      
+      {/* ✅ RUTA: Notificaciones */}
+      <Route path="/notificaciones" element={<RutaAdmin><ModuloGate codigo="notificaciones"><Notificaciones /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: Recibos */}
+      <Route path="/recibos" element={<RutaAdmin><ModuloGate codigo="reportes_avanzados"><Recibos /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: Ambiente */}
+      <Route path="/ambiente" element={<RutaAdmin><ModuloGate codigo="ambiente"><Ambiente /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: Precios */}
+      <Route path="/precios" element={<RutaAdmin><ModuloGate codigo="precios_dinamicos"><Precios /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: POS */}
+      <Route path="/pos" element={<RutaAdmin><ModuloGate codigo="pos"><POS /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: Faenado */}
+      <Route path="/faenado" element={<RutaAdmin><ModuloGate codigo="faenado"><Faenado /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ RUTA: Fabricación de Alimento */}
+      <Route path="/alimento" element={<RutaAdmin><ModuloGate codigo="fabricacion_alimento"><Alimento /></ModuloGate></RutaAdmin>} />
+
+      {/* ✅ NUEVA RUTA: Reparto a Domicilio */}
+      <Route path="/reparto" element={<RutaAdmin><ModuloGate codigo="reparto"><Reparto /></ModuloGate></RutaAdmin>} />
 
       {/* 2. LOGIN ADMIN */}
       <Route path="/admin-login" element={usuario ? <Navigate to="/dashboard" replace /> : <LoginAdmin />} />

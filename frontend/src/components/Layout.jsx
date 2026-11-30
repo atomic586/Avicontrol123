@@ -4,13 +4,15 @@ import { useGranja } from "../context/GranjaContext";
 import {
   LayoutDashboard, Egg, ShoppingCart, Users,
   Package, DollarSign, LogOut, Menu, Bell, Settings, Building2, Wheat,
-  UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope
+  UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope,
+  FileText, Thermometer, TrendingUp, Factory
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThemeToggle from "./ThemeToggle";
 import { useQuery } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import { useModulos } from "../hooks/useModulos";
+import { useNotificaciones } from "../hooks/useNotificaciones";
 
 const GRANJAS_QUERY = gql`
   query GranjasParaSelector {
@@ -29,22 +31,28 @@ export default function Layout({ children }) {
   const [comercializacionOpen, setComercializacionOpen] = useState(false);
   const [inventarioOpen, setInventarioOpen] = useState(false);
 
-  // Módulos: loading + helper que evita el "salto" del menú al cargar
   const { tieneModulo, loading: loadingModulos } = useModulos();
   const moduloVisible = (codigo) => loadingModulos || tieneModulo(codigo);
+
+  const { noLeidas } = useNotificaciones({ soloNoLeidas: true, limit: 50 });
 
   const rutaProduccionActiva =
     location.pathname.startsWith("/produccion") ||
     location.pathname.startsWith("/abono") ||
     location.pathname.startsWith("/aves") ||
-    location.pathname.startsWith("/sanidad");
+    location.pathname.startsWith("/sanidad") ||
+    location.pathname.startsWith("/ambiente") ||
+    location.pathname.startsWith("/faenado") ||
+    location.pathname.startsWith("/alimento");
 
   const rutaComercializacionActiva =
     location.pathname.startsWith("/pedidos") ||
     location.pathname.startsWith("/entregas") ||
     location.pathname.startsWith("/clientes") ||
     location.pathname.startsWith("/ventas") ||
-    location.pathname.startsWith("/productos");
+    location.pathname.startsWith("/productos") ||
+    location.pathname.startsWith("/pos") ||
+    location.pathname.startsWith("/reparto"); // 👈 NUEVO
 
   const rutaInventarioActiva =
     location.pathname.startsWith("/insumos") ||
@@ -120,6 +128,9 @@ export default function Layout({ children }) {
                 (esSuperadmin || esAdminGranja || esSanidad || esProduccion),
             },
             { name: "Abono", path: "/abono", icon: Wheat, show: moduloVisible("abono") },
+            { name: "Fabricación de Alimento", path: "/alimento", icon: Factory, show: moduloVisible("fabricacion_alimento") },
+            { name: "Ambiente", path: "/ambiente", icon: Thermometer, show: moduloVisible("ambiente") },
+            { name: "Faenado", path: "/faenado", icon: Bird, show: moduloVisible("faenado") },
           ],
         },
       ],
@@ -134,9 +145,11 @@ export default function Layout({ children }) {
           isOpen: comercializacionOpen,
           setOpen: setComercializacionOpen,
           children: [
+            { name: "POS (Tienda)", path: "/pos", icon: DollarSign, show: moduloVisible("pos") },
             { name: "Productos", path: "/productos", icon: Box },
             { name: "Pedidos", path: "/pedidos", icon: ShoppingCart },
             { name: "Entregas", path: "/entregas", icon: Truck },
+            { name: "Reparto", path: "/reparto", icon: Truck, show: moduloVisible("reparto") }, // 👈 NUEVO
             { name: "Clientes", path: "/clientes", icon: Users },
             { name: "Ventas", path: "/ventas", icon: DollarSign },
           ],
@@ -180,6 +193,24 @@ export default function Layout({ children }) {
           path: "/reportes",
           icon: BarChart2,
           show: (esSuperadmin || esAdminGranja) && moduloVisible("reportes_avanzados"),
+        },
+        {
+          name: "Recibos",
+          path: "/recibos",
+          icon: FileText,
+          show: (esSuperadmin || esAdminGranja || esVentas) && moduloVisible("reportes_avanzados"),
+        },
+        {
+          name: "Precios",
+          path: "/precios",
+          icon: TrendingUp,
+          show: (esSuperadmin || esAdminGranja || esVentas) && moduloVisible("precios_dinamicos"),
+        },
+        {
+          name: "Notificaciones",
+          path: "/notificaciones",
+          icon: Bell,
+          show: moduloVisible("notificaciones"),
         },
         {
           name: "Usuarios",
@@ -439,10 +470,18 @@ export default function Layout({ children }) {
 
           <div className="flex items-center gap-4">
             <ThemeToggle />
-            <button className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] relative bg-[var(--bg-main)] rounded-full border border-[var(--border-color)] transition-colors">
+            <Link
+              to="/notificaciones"
+              className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] relative bg-[var(--bg-main)] rounded-full border border-[var(--border-color)] transition-colors"
+              title={noLeidas > 0 ? `${noLeidas} notificaciones sin leer` : "Sin notificaciones nuevas"}
+            >
               <Bell className="w-5 h-5" />
-              <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-[var(--bg-main)]"></span>
-            </button>
+              {noLeidas > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-black rounded-full flex items-center justify-center border-2 border-[var(--bg-main)]">
+                  {noLeidas > 9 ? "9+" : noLeidas}
+                </span>
+              )}
+            </Link>
             <div className="flex items-center gap-2">
               <div className="w-9 h-9 rounded-full bg-[var(--accent)] text-[var(--accent-text)] flex items-center justify-center font-black text-sm">
                 {usuario?.username?.charAt(0).toUpperCase()}

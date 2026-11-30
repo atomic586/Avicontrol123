@@ -1,32 +1,96 @@
-# Logs
-logs
+# ============================================
+# AVICONTROL — .gitignore (raíz del proyecto)
+# ============================================
+
+# Python / Django
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+!.env.example
+db.sqlite3
+db.sqlite3-journal
 *.log
+local_settings.py
+*.pot
+*.mo
+
+# Django static/media
+backend/staticfiles/
+backend/media/
+/static/
+/media/
+
+# Node / React
+node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-lerna-debug.log*
-
-# Dependencies
-node_modules
-.pnp
-.pnp.js
-
-# Production build
-dist
-dist-ssr
+.npm/
+dist/
+dist-ssr/
 *.local
 
-# Editor directories and files
+# Vite
+.vite/
+frontend/.vite/
+frontend/dist/
+
+# IDE
 .vscode/*
 !.vscode/extensions.json
-.idea
+.idea/
+*.swp
+*.swo
+*~
 .DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
+Thumbs.db
 
-# Vite
-.vite
+# Archivos temporales
+*.tmp
+*.bak
+*.orig
+*.log
+
+# Coverage
+.coverage
+htmlcov/
+.pytest_cache/
+.tox/
+nosetests.xml
+
+# Archivos de credenciales
+*.pem
+*.key
+*.crt
+secrets.json
+credentials.json
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+ENV/
+
+# Otros
+.DS_Store
+*.sqlite3
+*.db
+
+# Backend (por si acaso)
+../backend/__pycache__/
+../backend/venv/
+../backend/.env
+../backend/media/
+../backend/staticfiles/
+# Logs de notificaciones
+backend/logs_notificaciones.txt
+*.log

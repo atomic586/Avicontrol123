@@ -25,12 +25,12 @@ class Granja(models.Model):
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)
 
-    # --- NUEVOS CAMPOS: Datos comerciales ---
+    # --- Datos comerciales ---
     razon_social = models.CharField(max_length=200, blank=True, null=True)
     nit = models.CharField(max_length=30, blank=True, null=True)
     propietario = models.CharField(max_length=150, blank=True, null=True)
 
-    # --- NUEVOS CAMPOS: Identidad visual ---
+    # --- Identidad visual ---
     logo = models.ImageField(upload_to='granjas/logos/', blank=True, null=True)
     imagen_hero = models.ImageField(upload_to='granjas/hero/', blank=True, null=True)
     logo_url = models.URLField(blank=True, null=True)
@@ -433,7 +433,7 @@ class Producto(models.Model):
     activo = models.BooleanField(default=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
-    # --- NUEVO CAMPO: Imagen del producto ---
+    # --- Imagen del producto ---
     imagen = models.ImageField(upload_to='productos/', blank=True, null=True)
 
     class Meta:
@@ -916,7 +916,7 @@ from avicontrol.modulos import MODULOS_DEFAULT, normalizar_modulos
 
 class ConfiguracionGranja(models.Model):
     granja = models.OneToOneField(
-        Granja, on_delete=models.CASCADE, related_name="configuracion_modulos"   # <-- CAMBIO
+        Granja, on_delete=models.CASCADE, related_name="configuracion_modulos"
     )
     modulos_activos = models.JSONField(default=list)
     actualizado_en = models.DateTimeField(auto_now=True)
@@ -948,6 +948,7 @@ def _crear_configuracion_granja(sender, instance, created, **kwargs):
             granja=instance,
             defaults={"modulos_activos": list(MODULOS_DEFAULT)},
         )
+
 
 # ============================================================
 # MÓDULO SANIDAD + BIOSEGURIDAD
@@ -1062,6 +1063,7 @@ class ControlRoedores(models.Model):
     def __str__(self):
         return f"{self.granja.codigo} - {self.ubicacion} ({self.fecha})"
 
+
 # ============================================================
 # MÓDULO AVES + TRAZABILIDAD
 # ============================================================
@@ -1070,7 +1072,8 @@ class RegistroPeso(models.Model):
         Lote, on_delete=models.CASCADE, related_name="pesos"
     )
     fecha = models.DateField()
-    peso_promedio_kg = models.DecimalField(max_digits=5, decimal_places=2)
+    # 🔧 Unificado a gramos para evitar inconsistencias con el schema.
+    peso_promedio_g = models.DecimalField(max_digits=7, decimal_places=2)
     muestras = models.PositiveIntegerField(default=0)
     observaciones = models.TextField(blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
@@ -1081,7 +1084,11 @@ class RegistroPeso(models.Model):
         indexes = [models.Index(fields=["lote", "fecha"])]
 
     def __str__(self):
-        return f"{self.lote.codigo} - {self.fecha} ({self.peso_promedio_kg} kg)"
+        return f"{self.lote.codigo} - {self.fecha} ({self.peso_promedio_g} g)"
+
+    @property
+    def peso_promedio_kg(self):
+        return (self.peso_promedio_g / Decimal("1000")).quantize(Decimal("0.01"))
 
 
 class Incubacion(models.Model):
@@ -1144,6 +1151,10 @@ class VentaAve(models.Model):
 
 
 class CostoLote(models.Model):
+    """
+    Acumulador de totales por categoría. Se alimenta de forma flexible
+    desde el módulo de costos.
+    """
     lote = models.OneToOneField(
         Lote, on_delete=models.CASCADE, related_name="costo"
     )
@@ -1173,6 +1184,7 @@ class CostoLote(models.Model):
         )
 
     def recalcular(self):
+        from django.db.models import Sum
         self.huevos_producidos = Produccion.objects.filter(
             lote=self.lote
         ).aggregate(t=Sum("total"))["t"] or 0
@@ -1182,3 +1194,386 @@ class CostoLote(models.Model):
             else Decimal("0")
         )
         self.save()
+
+
+# ============================================================
+# MÓDULO FACTURACIÓN INTERNA (RECIBOS) — FASE 4
+# ============================================================
+class Recibo(models.Model):
+    TIPOS = [("venta", "Venta"), ("compra", "Compra")]
+
+    granja = models.ForeignKey(Granja, on_delete=models.CASCADE, related_name="recibos")
+    tipo = models.CharField(max_length=10, choices=TIPOS)
+    numero = models.CharField(max_length=30)
+    fecha = models.DateField()
+    cliente_o_proveedor = models.CharField(max_length=200)
+    nit = models.CharField(max_length=30, blank=True)
+    detalle = models.JSONField(default=list)  # [{producto, cantidad, precio, subtotal}]
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    forma_pago = models.CharField(max_length=20)
+    observaciones = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "recibo"
+        verbose_name = "Recibo"
+        verbose_name_plural = "Recibos"
+        unique_together = [("granja", "numero")]
+        ordering = ["-fecha", "-id"]
+
+    def __str__(self):
+        return f"{self.numero} ({self.get_tipo_display()}) - {self.total} Bs"
+
+
+# ============================================================
+# MÓDULO NOTIFICACIONES INTELIGENTES — FASE 5
+# ============================================================
+class ReglaNotificacion(models.Model):
+    CANALES = [("email", "Email"), ("whatsapp", "WhatsApp")]
+
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="reglas_notificacion"
+    )
+    tipo = models.CharField(max_length=50)  # mortalidad_alta, postura_baja, etc.
+    umbral = models.DecimalField(max_digits=8, decimal_places=2)
+    canal = models.CharField(max_length=20, choices=CANALES, default="email")
+    destinatarios = models.JSONField(default=list)
+    activo = models.BooleanField(default=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "regla_notificacion"
+        verbose_name = "Regla de notificación"
+        verbose_name_plural = "Reglas de notificación"
+        ordering = ["-creado_en"]
+
+    def __str__(self):
+        return f"{self.granja.codigo} - {self.tipo} ({self.canal})"
+
+
+class Notificacion(models.Model):
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="notificaciones"
+    )
+    regla = models.ForeignKey(
+        ReglaNotificacion, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="notificaciones_generadas"
+    )
+    mensaje = models.TextField()
+    leida = models.BooleanField(default=False)
+    creada_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "notificacion"
+        verbose_name = "Notificación"
+        verbose_name_plural = "Notificaciones"
+        ordering = ["-creada_en"]
+
+    def __str__(self):
+        return f"{self.granja.codigo} - {self.mensaje[:40]}"
+
+
+# ============================================================
+# MÓDULO BIOSEGURIDAD Y AMBIENTE — FASE 8
+# ============================================================
+class RegistroAmbiente(models.Model):
+    galpon = models.ForeignKey(
+        Galpon, on_delete=models.CASCADE, related_name="registros_ambiente"
+    )
+    fecha = models.DateField()
+    temperatura_c = models.DecimalField(max_digits=5, decimal_places=2)
+    humedad_pct = models.DecimalField(max_digits=5, decimal_places=2)
+    consumo_agua_l = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True
+    )
+    observaciones = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "registro_ambiente"
+        verbose_name = "Registro de ambiente"
+        verbose_name_plural = "Registros de ambiente"
+        ordering = ["-fecha"]
+
+    def __str__(self):
+        return f"{self.galpon.codigo} - {self.fecha} ({self.temperatura_c}°C)"
+
+# ============================================================
+# MÓDULO FAENADO (FASE 9.3)
+# ============================================================
+class RegistroFaena(models.Model):
+    TIPOS = [
+        ("parcial", "Faena parcial"),
+        ("total", "Faena total"),
+    ]
+
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="registros_faena"
+    )
+    lote = models.ForeignKey(
+        Lote, on_delete=models.PROTECT, related_name="registros_faena"
+    )
+    fecha = models.DateField()
+    tipo = models.CharField(max_length=20, choices=TIPOS, default="parcial")
+    cantidad_aves = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)]
+    )
+    peso_vivo_kg = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    peso_canal_kg = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    rendimiento_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default=0, editable=False
+    )
+    responsable = models.CharField(max_length=120, blank=True)
+    observaciones = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "registro_faena"
+        verbose_name = "Registro de Faena"
+        verbose_name_plural = "Registros de Faena"
+        ordering = ["-fecha", "-id"]
+        indexes = [
+            models.Index(fields=["granja", "-fecha"], name="idx_faena_granja_fecha"),
+            models.Index(fields=["lote", "-fecha"], name="idx_faena_lote_fecha"),
+        ]
+
+    def save(self, *args, **kwargs):
+        # Calcular rendimiento automáticamente
+        if self.peso_vivo_kg and self.peso_vivo_kg > 0:
+            self.rendimiento_pct = round(
+                (self.peso_canal_kg / self.peso_vivo_kg) * Decimal("100"),
+                2
+            )
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.lote.codigo} - {self.fecha} ({self.cantidad_aves} aves)"    
+
+# ============================================================
+# MÓDULO FABRICACIÓN DE ALIMENTO (FASE 9.4)
+# ============================================================
+
+class MateriaPrima(models.Model):
+    """Materias primas para fabricar alimento (maíz, soya, calcio, etc.)"""
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="materias_primas"
+    )
+    nombre = models.CharField(max_length=120)
+    descripcion = models.CharField(max_length=255, blank=True)
+    unidad_medida = models.CharField(
+        max_length=20, default="kg",
+        choices=[("kg", "Kilogramo"), ("g", "Gramo"), ("lb", "Libra")],
+    )
+    stock_kg = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    stock_minimo_kg = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    costo_por_kg = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+    activo = models.BooleanField(default=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "materia_prima"
+        verbose_name = "Materia Prima"
+        verbose_name_plural = "Materias Primas"
+        ordering = ["nombre"]
+        unique_together = [("granja", "nombre")]
+        indexes = [
+            models.Index(fields=["granja", "activo"], name="idx_matprima_granja_activo"),
+        ]
+
+    @property
+    def stock_bajo(self):
+        return self.stock_kg <= self.stock_minimo_kg
+
+    def __str__(self):
+        return self.nombre
+
+
+class FormulaAlimento(models.Model):
+    """Fórmula/receta de alimento (ej: Iniciador, Engorde, Postura)"""
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="formulas_alimento"
+    )
+    nombre = models.CharField(max_length=120)
+    descripcion = models.CharField(max_length=255, blank=True)
+    etapa_lote = models.CharField(
+        max_length=20,
+        choices=[
+            ("cria", "Cría"),
+            ("recria", "Recría"),
+            ("postura", "Postura"),
+            ("descarte", "Descarte"),
+            ("general", "General"),
+        ],
+        default="general",
+    )
+    activo = models.BooleanField(default=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "formula_alimento"
+        verbose_name = "Fórmula de Alimento"
+        verbose_name_plural = "Fórmulas de Alimento"
+        ordering = ["nombre"]
+        unique_together = [("granja", "nombre")]
+
+    def __str__(self):
+        return self.nombre
+
+    @property
+    def suma_porcentajes(self):
+        return sum((i.porcentaje for i in self.ingredientes.all()), Decimal("0"))
+
+    @property
+    def costo_por_kg(self):
+        total = Decimal("0")
+        for i in self.ingredientes.select_related("materia_prima"):
+            total += (i.porcentaje / Decimal("100")) * i.materia_prima.costo_por_kg
+        return total.quantize(Decimal("0.01"))
+
+
+class IngredienteFormula(models.Model):
+    """Cada ingrediente de la fórmula con su porcentaje"""
+    formula = models.ForeignKey(
+        FormulaAlimento, on_delete=models.CASCADE, related_name="ingredientes"
+    )
+    materia_prima = models.ForeignKey(
+        MateriaPrima, on_delete=models.PROTECT, related_name="usos_en_formulas"
+    )
+    porcentaje = models.DecimalField(
+        max_digits=5, decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+        help_text="Porcentaje del ingrediente en la fórmula (0-100)",
+    )
+
+    class Meta:
+        db_table = "ingrediente_formula"
+        verbose_name = "Ingrediente de Fórmula"
+        verbose_name_plural = "Ingredientes de Fórmula"
+        unique_together = [("formula", "materia_prima")]
+
+    def __str__(self):
+        return f"{self.materia_prima.nombre} ({self.porcentaje}%)"
+
+
+class ProduccionAlimento(models.Model):
+    """Registro de cada lote de alimento producido"""
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="producciones_alimento"
+    )
+    formula = models.ForeignKey(
+        FormulaAlimento, on_delete=models.PROTECT, related_name="producciones"
+    )
+    fecha = models.DateField()
+    cantidad_kg = models.DecimalField(
+        max_digits=12, decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    costo_total = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0, editable=False
+    )
+    costo_por_kg = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0, editable=False
+    )
+    insumo_generado = models.ForeignKey(
+        Insumo, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="producciones_origen",
+        help_text="Insumo de tipo 'alimento' que se actualizó con esta producción",
+    )
+    responsable = models.CharField(max_length=120, blank=True)
+    observaciones = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "produccion_alimento"
+        verbose_name = "Producción de Alimento"
+        verbose_name_plural = "Producciones de Alimento"
+        ordering = ["-fecha", "-id"]
+        indexes = [
+            models.Index(fields=["granja", "-fecha"], name="idx_prodalim_granja_fecha"),
+        ]
+
+    def __str__(self):
+        return f"{self.formula.nombre} - {self.fecha} ({self.cantidad_kg} kg)"
+
+
+    # ============================================================
+# MÓDULO REPARTO A DOMICILIO (FASE 9.2)
+# ============================================================
+
+class RutaReparto(models.Model):
+    ESTADOS = [
+        ("planificada", "Planificada"),
+        ("en_curso", "En curso"),
+        ("completada", "Completada"),
+        ("cancelada", "Cancelada"),
+    ]
+    granja = models.ForeignKey(
+        Granja, on_delete=models.CASCADE, related_name="rutas_reparto"
+    )
+    fecha = models.DateField()
+    nombre = models.CharField(max_length=100, help_text="Ej: Ruta Norte, Ruta Centro")
+    repartidor = models.ForeignKey(
+        Usuario, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="rutas_asignadas",
+    )
+    vehiculo = models.CharField(max_length=100, blank=True)
+    estado = models.CharField(max_length=20, choices=ESTADOS, default="planificada")
+    observaciones = models.TextField(blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "ruta_reparto"
+        verbose_name = "Ruta de Reparto"
+        verbose_name_plural = "Rutas de Reparto"
+        ordering = ["-fecha", "-id"]
+        unique_together = [("granja", "fecha", "nombre")]
+
+    def __str__(self):
+        return f"{self.nombre} ({self.fecha})"
+
+
+class ParadaRuta(models.Model):
+    ESTADOS = [
+        ("pendiente", "Pendiente"),
+        ("en_ruta", "En ruta"),
+        ("entregado", "Entregado"),
+        ("fallido", "Fallido"),
+    ]
+    ruta = models.ForeignKey(
+        RutaReparto, on_delete=models.CASCADE, related_name="paradas"
+    )
+    pedido = models.OneToOneField(
+        Pedido, on_delete=models.CASCADE, related_name="parada_ruta"
+    )
+    orden = models.PositiveIntegerField(default=0)
+    estado = models.CharField(max_length=20, choices=ESTADOS, default="pendiente")
+    hora_estimada = models.TimeField(null=True, blank=True)
+    hora_entrega_real = models.DateTimeField(null=True, blank=True)
+    monto_cobrado = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    observaciones = models.TextField(blank=True)
+    firma_url = models.URLField(blank=True)
+
+    class Meta:
+        db_table = "parada_ruta"
+        verbose_name = "Parada de Ruta"
+        verbose_name_plural = "Paradas de Ruta"
+        ordering = ["ruta", "orden"]
+        unique_together = [("ruta", "pedido")]
+
+    def __str__(self):
+        return f"{self.ruta.nombre} → Pedido #{self.pedido_id}"

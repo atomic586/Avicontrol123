@@ -6,7 +6,7 @@ import { gql } from "@apollo/client";
 import {
   Home, Users, Egg, Settings, ShoppingCart, LayoutDashboard,
   MapPin, Phone, Mail, Building2, PowerOff, Power,
-  Calendar, TrendingUp, AlertCircle, ChevronRight, Pencil
+  Calendar, TrendingUp, AlertCircle, ChevronRight, Pencil, Plus
 } from "lucide-react";
 import { CAMBIAR_ESTADO_GRANJA } from "../graphql/granjas";
 import { useAuth } from "../auth/AuthContext";
@@ -14,6 +14,8 @@ import HuevoMascota from "../components/HuevoMascota";
 import ProduccionChart from "../components/ProduccionChart";
 import FilterBar from "../components/FilterBar";
 import ModalCrearGranja from "../components/ModalCrearGranja";
+import ModalCrearGalpon from "../components/ModalCrearGalpon";
+import ModalCrearLote from "../components/ModalCrearLote";
 
 const GRANJA_DETALLE_QUERY = gql`
   query GranjaDetalle($id: ID!) {
@@ -97,8 +99,9 @@ export default function GranjaDetalle() {
   const { cerrarSesion, esSuperadmin } = useAuth();
   const [tab, setTab] = useState("resumen");
   const [editando, setEditando] = useState(false);
+  const [modalGalpon, setModalGalpon] = useState(false);
+  const [modalLote, setModalLote] = useState(false);
 
-  // Filtros de lotes
   const [busquedaLote, setBusquedaLote] = useState("");
   const [filtroEtapa, setFiltroEtapa] = useState("todos");
   const [filtroGalpon, setFiltroGalpon] = useState("");
@@ -184,7 +187,6 @@ export default function GranjaDetalle() {
     );
   }
 
-  // Lotes filtrados
   const lotesFiltrados = lotes.filter((l) => {
     const coincideBusqueda =
       l.codigo.toLowerCase().includes(busquedaLote.toLowerCase()) ||
@@ -205,7 +207,7 @@ export default function GranjaDetalle() {
         <span className="text-gray-900 dark:text-white font-bold">{g.nombre}</span>
       </div>
 
-      {/* HERO CON IMAGEN Y DIFUMINADO */}
+      {/* HERO */}
       <div className="bg-white dark:bg-gray-800 rounded-[2rem] shadow-soft border border-gray-100 dark:border-gray-700 overflow-hidden relative">
         <div className="h-64 sm:h-80 w-full relative bg-gray-900">
           {g.heroFinal ? (
@@ -217,14 +219,9 @@ export default function GranjaDetalle() {
 
           <div className="absolute bottom-0 left-0 w-full p-6 sm:p-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="flex items-end gap-5">
-              {/* ✅ LOGO EN EL HERO */}
               {g.logoFinal && (
                 <div className="w-20 h-20 rounded-2xl bg-white dark:bg-gray-800 shadow-xl overflow-hidden flex items-center justify-center flex-shrink-0">
-                  <img
-                    src={mediaUrl(g.logoFinal)}
-                    alt="Logo"
-                    className="w-full h-full object-contain p-2"
-                  />
+                  <img src={mediaUrl(g.logoFinal)} alt="Logo" className="w-full h-full object-contain p-2" />
                 </div>
               )}
 
@@ -326,15 +323,13 @@ export default function GranjaDetalle() {
         })}
       </div>
 
-      {/* CONTENIDO: RESUMEN */}
+      {/* RESUMEN */}
       {tab === "resumen" && stats && (
         <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 shadow-soft">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-500 flex items-center justify-center">
-                  <Home className="w-6 h-6" />
-                </div>
+                <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-500 flex items-center justify-center"><Home className="w-6 h-6" /></div>
                 <p className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Galpones</p>
               </div>
               <p className="text-4xl font-black text-dark dark:text-white">{stats.totalGalpones}</p>
@@ -343,9 +338,7 @@ export default function GranjaDetalle() {
 
             <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 shadow-soft">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/30 text-blue-500 flex items-center justify-center">
-                  <Egg className="w-6 h-6" />
-                </div>
+                <div className="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/30 text-blue-500 flex items-center justify-center"><Egg className="w-6 h-6" /></div>
                 <p className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Lotes Activos</p>
               </div>
               <p className="text-4xl font-black text-dark dark:text-white">{stats.totalLotes}</p>
@@ -354,9 +347,7 @@ export default function GranjaDetalle() {
 
             <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 shadow-soft">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-600 flex items-center justify-center">
-                  <Egg className="w-6 h-6" />
-                </div>
+                <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-600 flex items-center justify-center"><Egg className="w-6 h-6" /></div>
                 <p className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Huevos del Mes</p>
               </div>
               <p className="text-4xl font-black text-orange-600">{Number(stats.produccionMesHuevos).toLocaleString()}</p>
@@ -365,9 +356,7 @@ export default function GranjaDetalle() {
 
             <div className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 shadow-soft">
               <div className="flex items-center gap-3 mb-4">
-                <div className="w-12 h-12 rounded-2xl bg-green-100 dark:bg-green-900/30 text-green-600 flex items-center justify-center">
-                  <TrendingUp className="w-6 h-6" />
-                </div>
+                <div className="w-12 h-12 rounded-2xl bg-green-100 dark:bg-green-900/30 text-green-600 flex items-center justify-center"><TrendingUp className="w-6 h-6" /></div>
                 <p className="text-sm font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">Ingresos del Mes</p>
               </div>
               <p className="text-3xl font-black text-green-600">Bs. {Number(stats.ingresosMes).toLocaleString("es-BO", { minimumFractionDigits: 2 })}</p>
@@ -387,45 +376,55 @@ export default function GranjaDetalle() {
 
       {/* GALPONES */}
       {tab === "galpones" && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 animate-in fade-in slide-in-from-bottom-4 duration-300">
+        <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div className="flex justify-between items-center">
+            <h3 className="text-xl font-black text-dark dark:text-white">Galpones de {g.nombre}</h3>
+            <button onClick={() => setModalGalpon(true)} className="btn-primary">
+              <Plus className="w-5 h-5" /> Nuevo Galpón
+            </button>
+          </div>
+
           {galpones.length === 0 ? (
-            <div className="col-span-full card text-center py-12 text-gray-500 dark:text-gray-400">
-              Esta granja no tiene galpones registrados.
+            <div className="card text-center py-16 text-gray-500 dark:text-gray-400">
+              <Home className="w-12 h-12 text-gray-300 dark:text-gray-600 mx-auto mb-3" />
+              <p className="font-bold mb-1">Esta granja no tiene galpones registrados.</p>
+              <p className="text-sm">Crea el primero para empezar a organizar tus lotes.</p>
             </div>
-          ) : galpones.map((gal) => (
-            <Link
-              key={gal.id}
-              to={`/galpones/${gal.id}`}
-              className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 hover:border-orange-300 dark:hover:border-orange-500 shadow-soft transition-all block group"
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-500 flex items-center justify-center">
-                  <Home className="w-6 h-6" />
-                </div>
-                <span className={gal.activo ? "badge-success" : "badge-danger"}>
-                  {gal.activo ? "Activo" : "Inactivo"}
-                </span>
-              </div>
-              <h3 className="text-xl font-black text-dark dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">
-                Galpón {gal.codigo}
-              </h3>
-              <p className="text-sm text-gray-500 dark:text-gray-400 font-bold mb-3">
-                Capacidad: {Number(gal.capacidadAves).toLocaleString()} aves
-              </p>
-              <div className="flex items-center justify-between text-sm text-gray-600 dark:text-gray-400">
-                <span>Aves actuales: <strong>{gal.avesActuales || 0}</strong></span>
-                <span className="text-orange-500 font-bold flex items-center gap-1">
-                  Ver lotes <ChevronRight className="w-4 h-4" />
-                </span>
-              </div>
-            </Link>
-          ))}
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {galpones.map((gal) => (
+                <Link
+                  key={gal.id}
+                  to={`/galpones/${gal.id}`}
+                  className="bg-white dark:bg-gray-800 rounded-3xl p-6 border border-gray-100 dark:border-gray-700 hover:border-orange-300 dark:hover:border-orange-500 shadow-soft transition-all block group"
+                >
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-orange-900/30 text-orange-500 flex items-center justify-center"><Home className="w-6 h-6" /></div>
+                    <span className={gal.activo ? "badge-success" : "badge-danger"}>{gal.activo ? "Activo" : "Inactivo"}</span>
+                  </div>
+                  <h3 className="text-xl font-black text-dark dark:text-white group-hover:text-orange-600 dark:group-hover:text-orange-400 transition-colors">Galpón {gal.codigo}</h3>
+                  <p className="text-sm text-gray-500 dark:text-gray-400 font-bold mb-3">Capacidad: {Number(gal.capacidadAves).toLocaleString()} aves</p>
+                  <div className="flex items-center justify-between text-sm text-gray-600 dark:text-gray-400">
+                    <span>Aves actuales: <strong>{gal.avesActuales || 0}</strong></span>
+                    <span className="text-orange-500 font-bold flex items-center gap-1">Ver lotes <ChevronRight className="w-4 h-4" /></span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* LOTES CON FILTROS */}
+      {/* LOTES */}
       {tab === "lotes" && (
         <div className="space-y-4 animate-in fade-in slide-in-from-bottom-4 duration-300">
+          <div className="flex justify-between items-center">
+            <h3 className="text-xl font-black text-dark dark:text-white">Lotes de {g.nombre}</h3>
+            <button onClick={() => setModalLote(true)} className="btn-primary">
+              <Plus className="w-5 h-5" /> Nuevo Lote
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="md:col-span-2">
               <FilterBar
@@ -444,18 +443,10 @@ export default function GranjaDetalle() {
               />
             </div>
             <div className="bg-white dark:bg-gray-800 rounded-2xl p-4 border border-gray-100 dark:border-gray-700 shadow-sm">
-              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider block mb-1">
-                Galpón
-              </label>
-              <select
-                value={filtroGalpon}
-                onChange={(e) => setFiltroGalpon(e.target.value)}
-                className="input-field"
-              >
+              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider block mb-1">Galpón</label>
+              <select value={filtroGalpon} onChange={(e) => setFiltroGalpon(e.target.value)} className="input-field">
                 <option value="">Todos los galpones</option>
-                {galpones.map((gal) => (
-                  <option key={gal.id} value={gal.id}>Galpón {gal.codigo}</option>
-                ))}
+                {galpones.map((gal) => (<option key={gal.id} value={gal.id}>Galpón {gal.codigo}</option>))}
               </select>
             </div>
           </div>
@@ -463,7 +454,12 @@ export default function GranjaDetalle() {
           {lotesFiltrados.length === 0 ? (
             <div className="card text-center py-16 text-gray-500 dark:text-gray-400">
               <Egg className="w-12 h-12 text-gray-300 dark:text-gray-600 mx-auto mb-3" />
-              No hay lotes que coincidan con los filtros.
+              <p className="font-bold mb-1">
+                {lotes.length === 0 ? "Esta granja no tiene lotes registrados." : "No hay lotes que coincidan con los filtros."}
+              </p>
+              {lotes.length === 0 && (
+                <p className="text-sm">Crea el primero con el botón "Nuevo Lote".</p>
+              )}
             </div>
           ) : (
             <div className="bg-white dark:bg-gray-800 rounded-3xl shadow-soft border border-gray-100 dark:border-gray-700 overflow-hidden">
@@ -485,29 +481,14 @@ export default function GranjaDetalle() {
                       <tr key={l.id} className="border-t border-gray-100 dark:border-gray-700 hover:bg-gray-50/50 dark:hover:bg-gray-700/50">
                         <td className="p-4 font-bold text-dark dark:text-white">{l.codigo}</td>
                         <td className="p-4 text-gray-700 dark:text-gray-300">{l.raza}</td>
-                        <td className="p-4 text-gray-500 dark:text-gray-400">
-                          {galpones.find((gal) => gal.id === l.galponId)?.codigo || "—"}
-                        </td>
-                        <td className="p-4">
-                          <span className="badge-info uppercase">{l.etapa}</span>
-                        </td>
-                        <td className="p-4 text-right font-bold text-orange-600">
-                          {l.avesActuales?.toLocaleString() || 0}
+                        <td className="p-4 text-gray-500 dark:text-gray-400">{galpones.find((gal) => gal.id === l.galponId)?.codigo || "—"}</td>
+                        <td className="p-4"><span className="badge-info uppercase">{l.etapa}</span></td>
+                        <td className="p-4 text-right font-bold text-orange-600">{l.avesActuales?.toLocaleString() || 0}</td>
+                        <td className="p-4 text-right">
+                          <span className={`font-bold ${l.porcentajeMortalidad > 5 ? "text-red-500" : "text-gray-700 dark:text-gray-300"}`}>{l.porcentajeMortalidad}%</span>
                         </td>
                         <td className="p-4 text-right">
-                          <span className={`font-bold ${
-                            l.porcentajeMortalidad > 5 ? "text-red-500" : "text-gray-700 dark:text-gray-300"
-                          }`}>
-                            {l.porcentajeMortalidad}%
-                          </span>
-                        </td>
-                        <td className="p-4 text-right">
-                          <Link
-                            to={`/lotes/${l.id}`}
-                            className="inline-flex items-center gap-1 text-orange-600 font-bold hover:underline"
-                          >
-                            Ver <ChevronRight className="w-4 h-4" />
-                          </Link>
+                          <Link to={`/lotes/${l.id}`} className="inline-flex items-center gap-1 text-orange-600 font-bold hover:underline">Ver <ChevronRight className="w-4 h-4" /></Link>
                         </td>
                       </tr>
                     ))}
@@ -540,27 +521,17 @@ export default function GranjaDetalle() {
                   {usuarios.map((u) => (
                     <tr key={u.id} className="border-t border-gray-100 dark:border-gray-700 hover:bg-gray-50/50 dark:hover:bg-gray-700/50">
                       <td className="p-5 font-bold text-dark dark:text-white flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-900 text-orange-700 dark:text-orange-300 flex items-center justify-center text-xs">
-                          {u.username.charAt(0).toUpperCase()}
-                        </div>
+                        <div className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-900 text-orange-700 dark:text-orange-300 flex items-center justify-center text-xs">{u.username.charAt(0).toUpperCase()}</div>
                         {u.username}
                       </td>
                       <td className="p-5 text-gray-700 dark:text-gray-300 font-medium">{u.nombres} {u.apellidos}</td>
                       <td className="p-5 text-gray-500 dark:text-gray-400">{u.email}</td>
                       <td className="p-5">
                         {u.roles?.length > 0 ? (
-                          <span className={ROL_COLOR[u.roles[0].codigo] || "badge-info"}>
-                            {u.roles[0].nombre}
-                          </span>
-                        ) : (
-                          <span className="badge-info">Sin rol</span>
-                        )}
+                          <span className={ROL_COLOR[u.roles[0].codigo] || "badge-info"}>{u.roles[0].nombre}</span>
+                        ) : (<span className="badge-info">Sin rol</span>)}
                       </td>
-                      <td className="p-5">
-                        <span className={u.activo ? "badge-success" : "badge-danger"}>
-                          {u.activo ? "Activo" : "Inactivo"}
-                        </span>
-                      </td>
+                      <td className="p-5"><span className={u.activo ? "badge-success" : "badge-danger"}>{u.activo ? "Activo" : "Inactivo"}</span></td>
                     </tr>
                   ))}
                 </tbody>
@@ -594,27 +565,12 @@ export default function GranjaDetalle() {
                   <tbody>
                     {ventas.map((v) => (
                       <tr key={v.id} className="border-t border-gray-100 dark:border-gray-700 hover:bg-gray-50/50 dark:hover:bg-gray-700/50">
-                        <td className="p-4 text-gray-700 dark:text-gray-300">
-                          {new Date(v.fecha).toLocaleDateString("es-BO")}
-                        </td>
-                        <td className="p-4 font-bold text-dark dark:text-white">
-                          {v.pedido?.cliente
-                            ? `${v.pedido.cliente.nombres} ${v.pedido.cliente.apellidos}`
-                            : "—"}
-                        </td>
-                        <td className="p-4">
-                          <span className="badge-info uppercase">{v.formaPago}</span>
-                        </td>
-                        <td className="p-4 text-right font-black text-green-600">
-                          Bs. {Number(v.montoTotal).toLocaleString("es-BO", { minimumFractionDigits: 2 })}
-                        </td>
+                        <td className="p-4 text-gray-700 dark:text-gray-300">{new Date(v.fecha).toLocaleDateString("es-BO")}</td>
+                        <td className="p-4 font-bold text-dark dark:text-white">{v.pedido?.cliente ? `${v.pedido.cliente.nombres} ${v.pedido.cliente.apellidos}` : "—"}</td>
+                        <td className="p-4"><span className="badge-info uppercase">{v.formaPago}</span></td>
+                        <td className="p-4 text-right font-black text-green-600">Bs. {Number(v.montoTotal).toLocaleString("es-BO", { minimumFractionDigits: 2 })}</td>
                         <td className="p-4 text-right">
-                          <Link
-                            to={`/pedidos/${v.pedido?.id}`}
-                            className="inline-flex items-center gap-1 text-orange-600 font-bold hover:underline"
-                          >
-                            Ver pedido <ChevronRight className="w-4 h-4" />
-                          </Link>
+                          <Link to={`/pedidos/${v.pedido?.id}`} className="inline-flex items-center gap-1 text-orange-600 font-bold hover:underline">Ver pedido <ChevronRight className="w-4 h-4" /></Link>
                         </td>
                       </tr>
                     ))}
@@ -655,20 +611,33 @@ export default function GranjaDetalle() {
             </div>
           </div>
 
-          <button
-            onClick={() => setEditando(true)}
-            className="btn-primary"
-          >
+          <button onClick={() => setEditando(true)} className="btn-primary">
             <Pencil className="w-5 h-5" /> Editar Granja
           </button>
         </div>
       )}
 
-      {/* MODAL EDITAR */}
+      {/* MODAL EDITAR GRANJA */}
       <ModalCrearGranja
         open={editando}
         onClose={() => setEditando(false)}
         granjaEditando={g}
+        onSuccess={() => refetch()}
+      />
+
+      {/* MODAL CREAR GALPÓN */}
+      <ModalCrearGalpon
+        open={modalGalpon}
+        onClose={() => setModalGalpon(false)}
+        granjaId={id}
+        onSuccess={() => refetch()}
+      />
+
+      {/* MODAL CREAR LOTE */}
+      <ModalCrearLote
+        open={modalLote}
+        onClose={() => setModalLote(false)}
+        granjaId={id}
         onSuccess={() => refetch()}
       />
     </div>
