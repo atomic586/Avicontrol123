@@ -5,7 +5,7 @@ import { useQuery, useMutation } from "@apollo/client/react";
 import { ModuloGate } from "../components/ModuloGate";
 import {
   AlertTriangle, Syringe, Pill, Sparkles, Rat,
-  Plus, CheckCircle2, Clock, Calendar, X, ShieldAlert
+  Plus, CheckCircle2, Clock, X, ShieldAlert
 } from "lucide-react";
 
 // ============================================================
@@ -234,7 +234,7 @@ const REGISTRAR_LIMPIEZA = gql`
     $productosUsados: String
     $responsable: String
   ) {
-    registrarLimpieza(
+    crearLimpiezaGalpon(
       galponId: $galponId
       fecha: $fecha
       tipo: $tipo
@@ -255,7 +255,7 @@ const REGISTRAR_ROEDORES = gql`
     $responsable: String
     $observaciones: String
   ) {
-    registrarControlRoedores(
+    crearControlRoedores(
       fecha: $fecha
       ubicacion: $ubicacion
       tipo: $tipo
@@ -458,7 +458,6 @@ function TabPlanSanitario() {
 
   return (
     <div className="space-y-4">
-      {/* Selector de lote + botones */}
       <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
         <select
           value={loteId}
@@ -499,7 +498,6 @@ function TabPlanSanitario() {
         </button>
       </div>
 
-      {/* Tabla */}
       {!loteId ? (
         <p className="text-[var(--text-secondary)] text-center py-8">
           Selecciona un lote para ver su plan sanitario

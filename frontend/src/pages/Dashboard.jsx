@@ -1,15 +1,16 @@
+// src/pages/Dashboard.jsx
 import { useState } from "react";
 import { useQuery } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import { Link } from "react-router-dom";
 import {
-  LayoutDashboard, Egg, ShoppingCart, Users, DollarSign,
+  Egg, ShoppingCart, Users, DollarSign,
   AlertTriangle, TrendingUp, Activity, Bird, Package,
   ChevronRight, Calendar, Sun, Moon, Sunrise, Clock
 } from "lucide-react";
 import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, BarChart, Bar, Legend,
+  XAxis, YAxis, CartesianGrid, Tooltip,
+  ResponsiveContainer, BarChart, Bar,
   PieChart, Pie, Cell, AreaChart, Area
 } from "recharts";
 import dayjs from "dayjs";
@@ -115,14 +116,31 @@ export default function Dashboard() {
   const { granjaActiva } = useGranja();
   const [diasProduccion, setDiasProduccion] = useState(30);
 
-  const { data: dataDash } = useQuery(GET_DASHBOARD);
-  const { data: dataProd } = useQuery(GET_PRODUCCION_DIARIA, {
-    variables: { granjaId: granjaActiva?.id || usuario?.granjaId, dias: diasProduccion },
-    skip: !granjaActiva?.id && !usuario?.granjaId,
+  // ✅ Fallback robusto: granjaActiva → usuario.granjaId → usuario.granja?.id
+  const granjaId =
+    granjaActiva?.id || usuario?.granjaId || usuario?.granja?.id || null;
+
+  const { data: dataDash, loading: loadingDash } = useQuery(GET_DASHBOARD, {
+    skip: !granjaId,
+    fetchPolicy: "network-only",
   });
-  const { data: dataAlertas } = useQuery(GET_ALERTAS);
-  const { data: dataLotes } = useQuery(GET_LOTES);
-  const { data: dataVentas } = useQuery(GET_VENTAS_RECIENTES);
+  const { data: dataProd } = useQuery(GET_PRODUCCION_DIARIA, {
+    variables: { granjaId, dias: diasProduccion },
+    skip: !granjaId,
+    fetchPolicy: "network-only",
+  });
+  const { data: dataAlertas } = useQuery(GET_ALERTAS, {
+    skip: !granjaId,
+    fetchPolicy: "network-only",
+  });
+  const { data: dataLotes } = useQuery(GET_LOTES, {
+    skip: !granjaId,
+    fetchPolicy: "network-only",
+  });
+  const { data: dataVentas } = useQuery(GET_VENTAS_RECIENTES, {
+    skip: !granjaId,
+    fetchPolicy: "network-only",
+  });
 
   const dash = dataDash?.dashboard;
   const produccion = dataProd?.produccionDiariaGranja || [];
@@ -137,9 +155,10 @@ export default function Dashboard() {
   const totalAves = lotes.reduce((acc, l) => acc + l.avesActuales, 0);
   const totalHuevos = produccion.reduce((acc, p) => acc + p.total, 0);
   const promedioDiario = produccion.length ? totalHuevos / produccion.length : 0;
-  const tasaPostura = totalAves > 0 && produccion.length > 0
-    ? (totalHuevos / (totalAves * produccion.length)) * 100
-    : 0;
+  const tasaPostura =
+    totalAves > 0 && produccion.length > 0
+      ? (totalHuevos / (totalAves * produccion.length)) * 100
+      : 0;
 
   const totalesCalidad = produccion.reduce(
     (acc, p) => ({
@@ -175,9 +194,9 @@ export default function Dashboard() {
     ventasPorDia[dia] = 0;
   }
   ventas.forEach((v) => {
-    const dia = v.fecha.slice(0, 10);
+    const dia = (v.fecha || "").slice(0, 10);
     if (ventasPorDia[dia] !== undefined) {
-      ventasPorDia[dia] += parseFloat(v.montoTotal);
+      ventasPorDia[dia] += parseFloat(v.montoTotal || 0);
     }
   });
   const dataVentasSemana = Object.keys(ventasPorDia).map((fecha) => ({
@@ -186,11 +205,12 @@ export default function Dashboard() {
   }));
 
   const alertasAltas = alertas.filter((a) => a.severidad === "alta");
-  const alertasMedias = alertas.filter((a) => a.severidad === "media");
 
   const hora = new Date().getHours();
   const minuto = new Date().getMinutes();
-  const horaFormateada = `${hora.toString().padStart(2, "0")}:${minuto.toString().padStart(2, "0")}`;
+  const horaFormateada = `${hora.toString().padStart(2, "0")}:${minuto
+    .toString()
+    .padStart(2, "0")}`;
 
   return (
     <div className="space-y-6">
@@ -227,17 +247,24 @@ export default function Dashboard() {
           </div>
           <div className="flex-1">
             <p className="font-bold text-[var(--text-primary)]">
-              {alertasAltas.length} alerta{alertasAltas.length !== 1 ? "s" : ""} crítica{alertasAltas.length !== 1 ? "s" : ""}
+              {alertasAltas.length} alerta
+              {alertasAltas.length !== 1 ? "s" : ""} crítica
+              {alertasAltas.length !== 1 ? "s" : ""}
             </p>
-            <p className="text-sm text-[var(--text-secondary)] mt-1">{alertasAltas[0].mensaje}</p>
-            <Link to="/sanidad" className="text-sm font-bold text-[var(--accent)] hover:underline mt-2 inline-flex items-center gap-1">
+            <p className="text-sm text-[var(--text-secondary)] mt-1">
+              {alertasAltas[0].mensaje}
+            </p>
+            <Link
+              to="/sanidad"
+              className="text-sm font-bold text-[var(--accent)] hover:underline mt-2 inline-flex items-center gap-1"
+            >
               Ver todas <ChevronRight className="w-3 h-3" />
             </Link>
           </div>
         </div>
       )}
 
-      {/* ---- KPIs principales (estilo uniforme) ---- */}
+      {/* ---- KPIs principales ---- */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KPI
           icon={Bird}
@@ -568,11 +595,15 @@ export default function Dashboard() {
         <div className="bg-[var(--bg-card)] border border-amber-300 dark:border-amber-800 p-4 rounded-2xl shadow-sm">
           <p className="font-bold text-[var(--text-primary)] mb-2 flex items-center gap-2">
             <Calendar className="w-4 h-4 text-amber-600" />
-            {dash.insumosPorVencer.length} insumo{dash.insumosPorVencer.length !== 1 ? "s" : ""} por vencer
+            {dash.insumosPorVencer.length} insumo
+            {dash.insumosPorVencer.length !== 1 ? "s" : ""} por vencer
           </p>
           <div className="flex flex-wrap gap-2">
             {dash.insumosPorVencer.slice(0, 5).map((i) => (
-              <span key={i.id} className="bg-[var(--bg-main)] px-2 py-1 rounded-lg text-xs font-medium text-[var(--text-secondary)] border border-[var(--border-color)]">
+              <span
+                key={i.id}
+                className="bg-[var(--bg-main)] px-2 py-1 rounded-lg text-xs font-medium text-[var(--text-secondary)] border border-[var(--border-color)]"
+              >
                 {i.nombre} — {dayjs(i.fechaVencimiento).format("DD/MM")}
               </span>
             ))}
@@ -584,15 +615,25 @@ export default function Dashboard() {
         <div className="bg-[var(--bg-card)] border border-red-300 dark:border-red-800 p-4 rounded-2xl shadow-sm">
           <p className="font-bold text-[var(--text-primary)] mb-2 flex items-center gap-2">
             <Package className="w-4 h-4 text-red-600" />
-            {dash.insumosStockBajo.length} insumo{dash.insumosStockBajo.length !== 1 ? "s" : ""} con stock bajo
+            {dash.insumosStockBajo.length} insumo
+            {dash.insumosStockBajo.length !== 1 ? "s" : ""} con stock bajo
           </p>
           <div className="flex flex-wrap gap-2">
             {dash.insumosStockBajo.slice(0, 5).map((i) => (
-              <span key={i.id} className="bg-[var(--bg-main)] px-2 py-1 rounded-lg text-xs font-medium text-[var(--text-secondary)] border border-[var(--border-color)]">
+              <span
+                key={i.id}
+                className="bg-[var(--bg-main)] px-2 py-1 rounded-lg text-xs font-medium text-[var(--text-secondary)] border border-[var(--border-color)]"
+              >
                 {i.nombre}: {i.stock}/{i.stockMinimo}
               </span>
             ))}
           </div>
+        </div>
+      )}
+
+      {loadingDash && (
+        <div className="text-center text-sm text-[var(--text-secondary)]">
+          Cargando datos del dashboard...
         </div>
       )}
     </div>
@@ -600,7 +641,7 @@ export default function Dashboard() {
 }
 
 // ============================================================
-// COMPONENTE KPI (estilo uniforme con las demás páginas)
+// COMPONENTE KPI
 // ============================================================
 function KPI({ icon: Icon, label, value, subtitle, color, accent, danger }) {
   const colorClasses = {
@@ -626,9 +667,7 @@ function KPI({ icon: Icon, label, value, subtitle, color, accent, danger }) {
         <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${iconClass}`}>
           <Icon className="w-5 h-5" />
         </div>
-        {danger && (
-          <AlertTriangle className="w-4 h-4 text-red-500" />
-        )}
+        {danger && <AlertTriangle className="w-4 h-4 text-red-500" />}
       </div>
       <p className="text-xs font-bold text-[var(--text-secondary)] uppercase tracking-wider mb-1">
         {label}

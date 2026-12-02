@@ -1,5 +1,7 @@
+// src/hooks/useNotificaciones.js
 import { useQuery } from "@apollo/client/react";
 import { gql } from "@apollo/client";
+import { useAuth } from "../auth/AuthContext";
 
 const GET_NOTIFICACIONES = gql`
   query GetNotificaciones($soloNoLeidas: Boolean, $limit: Int) {
@@ -14,10 +16,16 @@ const GET_NOTIFICACIONES = gql`
 `;
 
 export function useNotificaciones({ soloNoLeidas = false, limit = 20 } = {}) {
+  const { usuario } = useAuth();
+
   const { data, loading, error, refetch } = useQuery(GET_NOTIFICACIONES, {
     variables: { soloNoLeidas, limit },
     fetchPolicy: "cache-and-network",
-    pollInterval: 60000, // refresca cada minuto
+    // ✅ Solo pollear si hay usuario logueado
+    pollInterval: usuario ? 60000 : 0,
+    // ✅ No ejecutar si no hay sesión
+    skip: !usuario,
+    errorPolicy: "all",
   });
 
   const notificaciones = data?.notificaciones || [];

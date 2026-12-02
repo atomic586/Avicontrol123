@@ -1,3 +1,4 @@
+// src/pages/PortalPublico.jsx
 import { Link } from "react-router-dom";
 import { useQuery } from "@apollo/client/react";
 import { gql } from "@apollo/client";
@@ -6,7 +7,7 @@ import LayoutPublico from "../components/LayoutPublico";
 
 const GRANJAS_PUBLICAS = gql`
   query GranjasPublicas {
-    granjas {
+    granjasPublicas {
       id
       codigo
       nombre
@@ -32,6 +33,7 @@ const CATALOGO_PUBLICO = gql`
   query CatalogoPublico($granjaId: ID) {
     productos(soloActivos: true, granjaId: $granjaId) {
       id
+      granjaId
       nombre
       tipo
       presentacion
@@ -39,15 +41,16 @@ const CATALOGO_PUBLICO = gql`
       unidadMedida
       precioUnitario
       stock
+      imagenUrl
     }
   }
 `;
 
 export default function PortalPublico() {
-  const { data: dataGranjas } = useQuery(GRANJAS_PUBLICAS, {
+  const { data: dataGranjas, loading: cargandoGranjas } = useQuery(GRANJAS_PUBLICAS, {
     fetchPolicy: "network-only",
   });
-  const granjas = dataGranjas?.granjas ?? [];
+  const granjas = dataGranjas?.granjasPublicas ?? [];
   const granjaPrincipal = granjas[0];
 
   const { data: dataConfig } = useQuery(CONFIG_QUERY, {
@@ -63,7 +66,13 @@ export default function PortalPublico() {
   });
 
   const c = dataConfig?.configuracionTienda;
-  const imagenHero = c?.heroImagenUrlEfectiva || c?.heroImagenUrl || "";
+
+  // ✅ FIX: convertir "" a null para evitar src="" en el navegador
+  const imagenHero =
+    (c?.heroImagenUrlEfectiva && c.heroImagenUrlEfectiva.trim()) ||
+    (c?.heroImagenUrl && c.heroImagenUrl.trim()) ||
+    null;
+
   const estiloHero = imagenHero
     ? {
         backgroundImage: `linear-gradient(90deg, rgba(15,23,42,0.78), rgba(15,23,42,0.35)), url(${JSON.stringify(imagenHero)})`,
@@ -71,6 +80,7 @@ export default function PortalPublico() {
         backgroundPosition: "center",
       }
     : undefined;
+
   const productos = (dataProductos?.productos ?? []).filter((p) => parseFloat(p.stock) > 0);
   const productosHuevo = productos.filter((p) => p.tipo === "huevo");
   const productosAbono = productos.filter((p) => p.tipo === "abono");
@@ -79,10 +89,14 @@ export default function PortalPublico() {
   return (
     <LayoutPublico>
       <section
-        className={`text-white ${imagenHero ? "" : "bg-gradient-to-br from-brand-500 to-brand-600"}`}
+        className={`relative text-white overflow-hidden ${
+          imagenHero
+            ? ""
+            : "bg-gradient-to-br from-slate-900 via-slate-800 to-brand-900"
+        }`}
         style={estiloHero}
       >
-        <div className="max-w-6xl mx-auto px-6 py-20">
+        <div className="relative max-w-6xl mx-auto px-6 py-24">
           <p className="text-xs font-bold uppercase tracking-widest opacity-90 mb-3">
             {granjaPrincipal?.nombre || "Granja Avícola AVICONTROL"}
           </p>
@@ -127,7 +141,7 @@ export default function PortalPublico() {
         <h2 className="text-3xl font-black text-dark mb-2">Catálogo de productos</h2>
         <p className="text-gray-500 mb-8">Productos disponibles para pedido</p>
 
-        {loading ? (
+        {cargandoGranjas || loading ? (
           <p className="text-gray-500">Cargando productos...</p>
         ) : productos.length === 0 ? (
           <div className="card text-center py-12">
@@ -200,10 +214,30 @@ export default function PortalPublico() {
   );
 }
 
+// ============================================================
+// TARJETA DE PRODUCTO CON IMAGEN
+// ============================================================
 function ProductCard({ producto: p }) {
   const esAbono = p.tipo === "abono";
+
   return (
-    <div className="card hover:border-brand-200 transition">
+    <div className="card hover:border-brand-200 transition overflow-hidden">
+      <div className="w-full h-48 bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl overflow-hidden mb-3 flex items-center justify-center relative">
+        {p.imagenUrl ? (
+          <img
+            src={p.imagenUrl}
+            alt={p.nombre}
+            className="w-full h-full object-cover"
+            onError={(e) => {
+              e.target.style.display = "none";
+              e.target.parentElement.classList.add("placeholder");
+            }}
+          />
+        ) : (
+          <div className="text-6xl">{esAbono ? "🌱" : "🥚"}</div>
+        )}
+      </div>
+
       <div className="flex items-center justify-between mb-3">
         <span className={esAbono ? "badge-success" : "badge-warning"}>
           {esAbono ? "🌱 Abono" : "🥚 Huevo"} · {p.calidad}
@@ -213,11 +247,15 @@ function ProductCard({ producto: p }) {
         </span>
       </div>
       <h3 className="text-lg font-black text-dark">{p.nombre}</h3>
-      <p className="text-sm text-gray-500 mt-1">{p.presentacion.replace("_", " ")}</p>
+      <p className="text-sm text-gray-500 mt-1">
+        {(p.presentacion || "").replaceAll("_", " ")}
+      </p>
       <div className="flex items-end justify-between mt-4">
         <div>
           <p className="text-xs text-gray-400 uppercase font-bold">Precio</p>
-          <p className="text-2xl font-black text-brand-700">Bs. {parseFloat(p.precioUnitario).toFixed(2)}</p>
+          <p className="text-2xl font-black text-brand-700">
+            Bs. {parseFloat(p.precioUnitario).toFixed(2)}
+          </p>
         </div>
         <Link to="/hacer-pedido" className="btn-primary text-sm py-2 px-4">
           Pedir

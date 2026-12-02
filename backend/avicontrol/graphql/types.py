@@ -197,6 +197,7 @@ class ClienteBasicoType:
     dni: str
     telefono: str
     direccion: str
+    puede_loguearse: bool
 
 
 # ============================================================
@@ -272,10 +273,11 @@ class ProduccionType:
     huevos_tercera: int
     huevos_descartados: int
     total: int
-
-
 # ============================================================
 # PRODUCTO / INSUMO
+# ============================================================
+# ============================================================
+# PRODUCTOS / INSUMOS
 # ============================================================
 @strawberry_django.type(Producto)
 class ProductoType:
@@ -297,7 +299,18 @@ class ProductoType:
 
     @strawberry.field
     def imagen_url(self, info: Info) -> Optional[str]:
-        return _url_absoluta(info, self.imagen)
+        if not self.imagen:
+            return None
+        try:
+            url = self.imagen.url
+            # Si es relativa ("/media/..."), construir URL absoluta
+            if url.startswith("/"):
+                request = getattr(info.context, "request", None)
+                if request:
+                    return request.build_absolute_uri(url)
+            return url
+        except ValueError:
+            return None
 
 
 @strawberry.type
@@ -326,7 +339,6 @@ class InsumoType:
     @strawberry.field
     def stock_bajo(self) -> bool:
         return self.stock_bajo
-
 
 # ============================================================
 # PEDIDO / DETALLE / VENTA
@@ -451,21 +463,29 @@ class ConfiguracionTiendaType:
     activo: bool
     actualizado_en: datetime
 
-    # ---- Campos calculados (no están en el modelo, se calculan aquí) ----
+   # ---- Campos calculados (no están en el modelo, se calculan aquí) ----
+    actualizado_en: datetime
+
+    # ---- Campos calculados ----
     @strawberry.field
-    def hero_imagen_url_efectiva(self) -> Optional[str]:
-        """URL efectiva: imagen subida > URL externa > None."""
+    def hero_imagen_url_efectiva(self, info: Info) -> Optional[str]:
+        """URL efectiva: imagen subida > URL externa > None (absoluta)."""
         if hasattr(self, "hero_imagen") and self.hero_imagen:
             try:
-                return self.hero_imagen.url
+                url = self.hero_imagen.url
+                if url.startswith("/"):
+                    request = getattr(info.context, "request", None)
+                    if request:
+                        return request.build_absolute_uri(url)
+                return url
             except ValueError:
                 pass
         return self.hero_imagen_url or None
 
     @strawberry.field
-    def hero_imagen_final(self) -> Optional[str]:
+    def hero_imagen_final(self, info: Info) -> Optional[str]:
         """Alias de compatibilidad (algunos componentes lo piden así)."""
-        return self.hero_imagen_url_efectiva
+        return self.hero_imagen_url_efectiva(info)
 # ============================================================
 # PROVEEDOR / COMPRA / STOCK
 # ============================================================
@@ -571,6 +591,24 @@ class ProductoGallinazaType:
     stock_minimo_kg: Decimal
     activo: bool
 
+    @strawberry.field
+    def stock_actual_kg(self) -> Decimal:
+        """
+        Stock actual calculado desde movimientos.
+        Si cantidad_kg es signed (ventas negativas), suma directa.
+        Si no, aplica signo según tipo.
+        """
+        from django.db.models import Sum
+        from avicontrol.gallinaza_models import MovimientoGallinaza
+
+        # Suma directa (asume cantidad_kg signed: positivo=entrada, negativo=venta)
+        total = (
+            MovimientoGallinaza.objects
+            .filter(producto_id=self.pk)
+            .aggregate(t=Sum("cantidad_kg"))["t"]
+        )
+        return total or Decimal("0")
+
 
 @strawberry_django.type(EntradaGallinaza)
 class EntradaGallinazaType:
@@ -580,6 +618,8 @@ class EntradaGallinazaType:
     cantidad_kg: Decimal
     origen: str
     observaciones: str
+    usuario_id: Optional[strawberry.ID]      
+    created_at: datetime     
 
 
 @strawberry_django.type(DetalleVentaGallinaza)
@@ -638,7 +678,8 @@ class VentaGallinazaType:
     @strawberry.field
     def pagos(self) -> List[PagoGallinazaType]:
         return list(self.pagos.all())
-    
+
+
 @strawberry_django.type(MovimientoGallinaza)
 class MovimientoGallinazaType:
     id: strawberry.ID
@@ -647,6 +688,7 @@ class MovimientoGallinazaType:
     cantidad_kg: Decimal
     referencia: str
     creado_en: str
+    created_at: datetime 
 
 
 # ============================================================

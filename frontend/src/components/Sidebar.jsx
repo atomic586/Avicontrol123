@@ -1,9 +1,9 @@
 // src/components/Sidebar.jsx
 import { NavLink } from 'react-router-dom';
 import { useModulos } from '../hooks/useModulos';
-import { useAuth } from '../hooks/useAuth';
-import { 
-  Home, Warehouse, Layers, Egg, Package, ShoppingCart, 
+import { useAuth } from '../auth/AuthContext';
+import {
+  Home, Warehouse, Layers, Egg, Package, ShoppingCart,
   Shield, Bird, Leaf, FileText, Bell, Thermometer, Users,
   Factory, Store, Truck, Beef
 } from 'lucide-react';
@@ -22,20 +22,23 @@ const MENU_ITEMS = [
   { path: '/recibos', label: 'Recibos', icon: FileText, modulo: 'reportes_avanzados' },
   { path: '/pos', label: 'Tienda (POS)', icon: Store, modulo: 'pos' },
   { path: '/faenado', label: 'Faenado', icon: Beef, modulo: 'faenado' },
+  { path: '/reparto', label: 'Reparto', icon: Truck, modulo: 'reparto' },
   { path: '/notificaciones', label: 'Notificaciones', icon: Bell, modulo: 'notificaciones' },
   { path: '/ambiente', label: 'Ambiente', icon: Thermometer, modulo: 'ambiente' },
   { path: '/usuarios', label: 'Usuarios', icon: Users, modulo: 'administracion' },
 ];
 
 export function Sidebar() {
-  const { tieneModulo } = useModulos();
-  const { user } = useAuth();
+  const { tieneModulo, loading: loadingModulos } = useModulos();
+  const { usuario, cargando: loadingAuth, esSuperadmin } = useAuth();
 
-  if (!user) return null;
+  if (loadingAuth) return null;
+  if (!usuario) return null;
 
-  const itemsVisibles = MENU_ITEMS.filter(item => {
+  const itemsVisibles = MENU_ITEMS.filter((item) => {
     if (!item.modulo) return true;
-    if (user.esSuperadmin) return true;
+    if (esSuperadmin) return true;
+    if (loadingModulos) return false;
     return tieneModulo(item.modulo);
   });
 

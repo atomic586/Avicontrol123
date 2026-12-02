@@ -107,31 +107,6 @@ class InsumoStockType:
     stock_bajo: bool
     precio_unitario: float
 
-@strawberry.type
-class MortalidadDiariaType:
-    fecha: date
-    muertes: int
-
-
-@strawberry.type
-class EventoSanitarioType:
-    id: str
-    fecha: date
-    tipo: str
-    descripcion: str
-    lote_codigo: str
-
-
-@strawberry.type
-class InsumoStockType:
-    id: strawberry.ID
-    nombre: str
-    tipo: str
-    stock: float
-    stock_minimo: float
-    stock_bajo: bool
-    precio_unitario: float
-
 @strawberry.input
 class DetalleInput:
     producto_id: strawberry.ID
@@ -450,6 +425,16 @@ class Query:
     def granjas(self, info: Info) -> List[GranjaType]:
         requerir_superadmin(info)
         return list(Granja.objects.all())
+
+    @strawberry.field
+    def granjas_publicas(self, info: Info) -> List[GranjaType]:
+        """Listado público de granjas activas (para el portal del cliente)."""
+        return list(Granja.objects.filter(activo=True).order_by("id"))
+
+    @strawberry.field
+    def granjas_publicas(self, info: Info) -> List[GranjaType]:
+         """Listado público de granjas activas (para el portal del cliente)."""
+         return list(Granja.objects.filter(activo=True).order_by("id"))
 
     @strawberry.field
     def granja_actual(self, info: Info) -> GranjaType:
@@ -1011,11 +996,19 @@ class Query:
             if not granja:
                 return []
         else:
-            granja = _granja_por_defecto(info)
+            # Fallback público (igual que configuracion_tienda)
+            request = getattr(info.context, "request", None)
+            usuario = usuario_desde_request(request) if request else None
+            if usuario and usuario.granja_id:
+                granja = usuario.granja
+            else:
+                granja = Granja.objects.filter(activo=True).order_by("id").first()
+                if granja is None:
+                    return []
         qs = ProductoGallinaza.objects.filter(granja=granja)
         if solo_activos:
             qs = qs.filter(activo=True)
-        return list(qs)
+        return list(qs.order_by("-created_at"))
 
     @strawberry.field
     def entradas_gallinaza(
@@ -1030,7 +1023,7 @@ class Query:
             qs = qs.filter(fecha__gte=fecha_desde)
         if fecha_hasta:
             qs = qs.filter(fecha__lte=fecha_hasta)
-        return list(qs.order_by("-fecha"))
+        return list(qs.order_by("-fecha", "-id"))
 
     @strawberry.field
     def ventas_gallinaza(
@@ -1045,7 +1038,7 @@ class Query:
             qs = qs.filter(fecha__gte=fecha_desde)
         if fecha_hasta:
             qs = qs.filter(fecha__lte=fecha_hasta)
-        return list(qs.order_by("-fecha"))
+        return list(qs.order_by("-fecha", "-id"))
 
     @strawberry.field
     def movimientos_gallinaza(
@@ -1055,8 +1048,7 @@ class Query:
         qs = MovimientoGallinaza.objects.filter(producto__granja=granja)
         if producto_id:
             qs = qs.filter(producto_id=producto_id)
-        return list(qs.order_by("-created_at"))
-
+        return list(qs.order_by("-created_at", "-id"))
     # ============================================================
     # SANIDAD
     # ============================================================
@@ -2338,6 +2330,7 @@ class Mutation:
         return produccion
 
     # ---- PRODUCTOS ----
+       # ---- PRODUCTOS ----
     @strawberry.mutation
     def crear_producto(
         self, info: Info, nombre: str, presentacion: str, calidad: str,
@@ -2356,7 +2349,8 @@ class Mutation:
             stock=stock, stock_minimo=stock_minimo,
         )
         if imagen:
-            producto.imagen.save(imagen.filename, imagen.file)
+            producto.imagen.save(imagen.name, imagen.file, save=False)
+            producto.save()
         return producto
 
     @strawberry.mutation
@@ -2379,9 +2373,16 @@ class Mutation:
             if valor is not None:
                 setattr(producto, campo, valor)
         if imagen:
-            producto.imagen.save(imagen.filename, imagen.file)
+            producto.imagen.save(imagen.name, imagen.file, save=False)
         producto.save()
         return producto
+
+    @strawberry.mutation
+    def eliminar_producto(self, info: Info, id: strawberry.ID) -> bool:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
+        granja = _granja_por_defecto(info)
+        eliminado, _ = Producto.objects.filter(pk=id, granja=granja).delete()
+        return eliminado > 0
 
     # ---- TARIFAS ----
     @strawberry.mutation
@@ -3373,6 +3374,58 @@ class Mutation:
             granja=granja, tipo=tipo, umbral=umbral, canal=canal,
             destinatarios=destinatarios or [], activo=activo,
         )
+        # ---- ACTUALIZAR REGLA ----
+    @strawberry.mutation
+    def actualizar_regla_notificacion(
+        self, info: Info, id: strawberry.ID,
+        tipo: Optional[str] = None,
+        umbral: Optional[Decimal] = None,
+        canal: Optional[str] = None,
+        destinatarios: Optional[JSON] = None,
+        activo: Optional[bool] = None,
+    ) -> Optional[ReglaNotificacionType]:
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        _verificar_modulo(info, "notificaciones")
+        granja = _granja_por_defecto(info)
+
+        regla = ReglaNotificacion.objects.filter(pk=id, granja=granja).first()
+        if not regla:
+            return None
+
+        if canal is not None:
+            canales_validos = {c[0] for c in ReglaNotificacion.CANALES}
+            if canal not in canales_validos:
+                raise ValueError(f"Canal inválido: {canal}")
+
+        if umbral is not None and umbral < 0:
+            raise ValueError("El umbral no puede ser negativo.")
+
+        if destinatarios is not None and not isinstance(destinatarios, list):
+            raise ValueError("Los destinatarios deben ser una lista.")
+
+        for campo, valor in [
+            ("tipo", tipo),
+            ("umbral", umbral),
+            ("canal", canal),
+            ("destinatarios", destinatarios),
+            ("activo", activo),
+        ]:
+            if valor is not None:
+                setattr(regla, campo, valor)
+
+        regla.save()
+        return regla
+
+    # ---- ELIMINAR REGLA ----
+    @strawberry.mutation
+    def eliminar_regla_notificacion(
+        self, info: Info, id: strawberry.ID
+    ) -> bool:
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        _verificar_modulo(info, "notificaciones")
+        granja = _granja_por_defecto(info)
+        eliminado, _ = ReglaNotificacion.objects.filter(pk=id, granja=granja).delete()
+        return eliminado > 0
 
     @strawberry.mutation
     def marcar_notificacion_leida(
@@ -3389,6 +3442,129 @@ class Mutation:
             notif.leida = True
             notif.save(update_fields=["leida"])
         return notif
+        # ---- EVALUAR REGLAS ----
+    @strawberry.mutation
+    def evaluar_reglas_notificacion(self, info: Info) -> int:
+        """
+        Evalúa todas las ReglaNotificacion activas de la granja.
+        Crea Notificacion para cada condición cumplida.
+        Evita duplicados: no crea una notificación idéntica si ya
+        existe una con el mismo mensaje en las últimas 24h.
+        Devuelve el número de notificaciones nuevas creadas.
+        """
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        _verificar_modulo(info, "notificaciones")
+        granja = _granja_por_defecto(info)
+        ahora = timezone.now()
+        hace_24h = ahora - timedelta(hours=24)
+        hoy = timezone.localdate()
+
+        reglas = ReglaNotificacion.objects.filter(granja=granja, activo=True)
+        if not reglas.exists():
+            return 0
+
+        creadas = 0
+
+        def _crear_si_no_existe(regla, mensaje):
+            nonlocal creadas
+            ya_existe = Notificacion.objects.filter(
+                granja=granja, regla=regla,
+                mensaje=mensaje,
+                creada_en__gte=hace_24h,
+            ).exists()
+            if not ya_existe:
+                Notificacion.objects.create(
+                    granja=granja, regla=regla,
+                    mensaje=mensaje, leida=False,
+                )
+                creadas += 1
+
+        for regla in reglas:
+            tipo = regla.tipo
+            umbral = regla.umbral
+
+            if tipo == "stock_bajo":
+                insumos_bajos = [i for i in Insumo.objects.filter(granja=granja) if i.stock_bajo]
+                if len(insumos_bajos) >= int(umbral or 1):
+                    nombres = ", ".join(i.nombre for i in insumos_bajos[:5])
+                    extra = "" if len(insumos_bajos) <= 5 else f" y {len(insumos_bajos) - 5} más"
+                    _crear_si_no_existe(
+                        regla, f"📦 Stock bajo en {len(insumos_bajos)} insumos: {nombres}{extra}."
+                    )
+
+            elif tipo == "insumo_por_vencer":
+                dias = int(umbral or 30)
+                limite = hoy + timedelta(days=dias)
+                proximos = Insumo.objects.filter(
+                    granja=granja, fecha_vencimiento__isnull=False,
+                    fecha_vencimiento__gte=hoy, fecha_vencimiento__lte=limite,
+                )
+                if proximos.exists():
+                    nombres = ", ".join(i.nombre for i in proximos[:5])
+                    _crear_si_no_existe(
+                        regla, f"⏳ {proximos.count()} insumo(s) vencen en {dias} días: {nombres}."
+                    )
+
+            elif tipo == "vacuna_proxima":
+                dias = int(umbral or 3)
+                limite = hoy + timedelta(days=dias)
+                pendientes = PlanSanitario.objects.filter(
+                    lote__granja=granja, aplicada=False, fecha_programada__lte=limite,
+                ).select_related("vacuna", "lote")
+                for p in pendientes:
+                    vencida = p.fecha_programada < hoy
+                    estado = "VENCIDA" if vencida else "próxima"
+                    _crear_si_no_existe(
+                        regla, f"💉 Vacuna {estado}: {p.vacuna.nombre} en lote "
+                        f"{p.lote.codigo} ({p.fecha_programada})."
+                    )
+
+            elif tipo == "tratamiento_activo":
+                activos = Tratamiento.objects.filter(
+                    lote__granja=granja, completado=False, periodo_retiro_dias__gt=0,
+                ).select_related("lote", "medicamento")
+                for t in activos:
+                    if t.fecha_inicio:
+                        fecha_limite = t.fecha_inicio + timedelta(days=t.periodo_retiro_dias)
+                        if hoy <= fecha_limite:
+                            dias_restantes = (fecha_limite - hoy).days
+                            _crear_si_no_existe(
+                                regla, f"🚫 BLOQUEO SANITARIO: {t.medicamento.nombre} en lote "
+                                f"{t.lote.codigo}. Retiro hasta {fecha_limite} "
+                                f"({dias_restantes} días restantes)."
+                            )
+
+            elif tipo == "mortalidad_alta":
+                hace_7 = hoy - timedelta(days=7)
+                muertes = MovimientoAve.objects.filter(
+                    lote__granja=granja, tipo="muerte", fecha__gte=hace_7,
+                ).aggregate(t=Sum("cantidad"))["t"] or 0
+                if muertes >= int(umbral or 0):
+                    _crear_si_no_existe(
+                        regla, f"⚠️ Mortalidad alta: {muertes} aves en los últimos 7 días."
+                    )
+
+            elif tipo == "limpieza_pendiente":
+                dias = int(umbral or 30)
+                limite = hoy - timedelta(days=dias)
+                for g in Galpon.objects.filter(granja=granja, activo=True):
+                    ultima = LimpiezaGalpon.objects.filter(galpon=g).order_by("-fecha").first()
+                    if not ultima or ultima.fecha <= limite:
+                        _crear_si_no_existe(
+                            regla, f"🧹 Galpón {g.codigo} sin limpieza en más de {dias} días."
+                        )
+
+            elif tipo == "postura_baja":
+                hace_7 = hoy - timedelta(days=7)
+                prods = Produccion.objects.filter(
+                    granja=granja, fecha__gte=hace_7,
+                ).aggregate(t=Sum("total"))["t"] or 0
+                if prods <= int(umbral or 0):
+                    _crear_si_no_existe(
+                        regla, f"🥚 Postura baja: {prods} huevos en los últimos 7 días."
+                    )
+
+        return creadas
 
     @strawberry.mutation
     def marcar_todas_notificaciones_leidas(self, info: Info) -> int:

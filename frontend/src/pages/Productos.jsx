@@ -1,17 +1,21 @@
+// src/pages/Productos.jsx
 import { useState } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import {
-  Package, Search, Plus, Edit2, Trash2, Eye, EyeOff,
-  Egg, Bird, Wheat, AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight
+  Package, Search, Plus, Edit2, Trash2,
+  Egg, Wheat, AlertTriangle, CheckCircle2, EyeOff, Image as ImageIcon
 } from "lucide-react";
 import Modal from "../components/Modal";
 
-// --- QUERIES Y MUTACIONES ---
+// ============================================================
+// QUERIES Y MUTATIONS
+// ============================================================
 const PRODUCTOS_QUERY = gql`
   query GetProductos {
     productos(soloActivos: false) {
       id
+      granjaId
       nombre
       tipo
       presentacion
@@ -84,66 +88,99 @@ const ELIMINAR_PRODUCTO = gql`
   }
 `;
 
-// --- CONFIGURACIÓN VISUAL POR TIPO ---
+// ============================================================
+// CONFIGURACIÓN
+// ============================================================
 const TIPO_CONFIG = {
-  huevo: { icon: Egg, color: "text-yellow-500", bg: "bg-yellow-500/10", label: "Huevos" },
-  abono: { icon: Wheat, color: "text-green-500", bg: "bg-green-500/10", label: "Abono" },
-  ave: { icon: Bird, color: "text-blue-500", bg: "bg-blue-500/10", label: "Aves" },
+  huevo: { icon: Egg, color: "text-yellow-600", bg: "bg-yellow-500/10", label: "Huevo" },
+  abono: { icon: Wheat, color: "text-green-600", bg: "bg-green-500/10", label: "Abono" },
 };
 
+const PRESENTACIONES_HUEVO = [
+  { value: "maple_30", label: "Maple (30 huevos)" },
+  { value: "bandeja_12", label: "Bandeja (12 huevos)" },
+  { value: "caja_360", label: "Caja (360 huevos)" },
+  { value: "unidad", label: "Unidad" },
+];
+
+const PRESENTACIONES_ABONO = [
+  { value: "saco_50kg", label: "Saco 50 kg" },
+  { value: "kg", label: "Kilogramo" },
+  { value: "tonelada", label: "Tonelada" },
+];
+
+const CALIDADES_HUEVO = [
+  { value: "primera", label: "Primera" },
+  { value: "segunda", label: "Segunda" },
+  { value: "tercera", label: "Tercera" },
+];
+
+const CALIDADES_ABONO = [
+  { value: "listo", label: "Listo para vender" },
+  { value: "fresco", label: "Fresco" },
+  { value: "seco", label: "Seco" },
+];
+
+const getPresentaciones = (tipo) =>
+  tipo === "abono" ? PRESENTACIONES_ABONO : PRESENTACIONES_HUEVO;
+
+const getCalidades = (tipo) =>
+  tipo === "abono" ? CALIDADES_ABONO : CALIDADES_HUEVO;
+
+const FORM_VACIO = {
+  nombre: "",
+  tipo: "huevo",
+  presentacion: "maple_30",
+  calidad: "primera",
+  precioUnitario: "",
+  stock: "",
+  stockMinimo: "",
+  unidadMedida: "unidad",
+  activo: true,
+  imagen: null,
+  imagenPreview: null,
+};
+
+// ============================================================
+// COMPONENTE
+// ============================================================
 export default function Productos() {
-  // --- ESTADOS ---
   const [busqueda, setBusqueda] = useState("");
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editando, setEditando] = useState(null);
   const [error, setError] = useState("");
+  const [form, setForm] = useState(FORM_VACIO);
 
-  // Estado del formulario
-  const [form, setForm] = useState({
-    nombre: "",
-    tipo: "huevo",
-    presentacion: "",
-    calidad: "primera",
-    precioUnitario: "",
-    stock: "",
-    stockMinimo: "",
-    unidadMedida: "unidad",
-    activo: true,
-    imagen: null,
-    imagenPreview: null,
+  const { data, loading, refetch } = useQuery(PRODUCTOS_QUERY, {
+    fetchPolicy: "network-only",
   });
-
-  // --- QUERIES Y MUTACIONES ---
-  const { data, loading, refetch } = useQuery(PRODUCTOS_QUERY, { fetchPolicy: "network-only" });
   const [crearProducto, { loading: creando }] = useMutation(CREAR_PRODUCTO);
   const [actualizarProducto, { loading: actualizando }] = useMutation(ACTUALIZAR_PRODUCTO);
   const [eliminarProducto] = useMutation(ELIMINAR_PRODUCTO);
 
   const productos = data?.productos || [];
 
-  // --- LÓGICA DE FILTRADO ---
   const productosFiltrados = productos.filter((p) => {
-    const coincideTexto = p.nombre.toLowerCase().includes(busqueda.toLowerCase());
+    const coincideTexto = (p.nombre || "").toLowerCase().includes(busqueda.toLowerCase());
     const coincideTipo = filtroTipo ? p.tipo === filtroTipo : true;
-    const coincideEstado = filtroEstado === "activo" ? p.activo : filtroEstado === "inactivo" ? !p.activo : true;
+    const coincideEstado =
+      filtroEstado === "activo"
+        ? p.activo
+        : filtroEstado === "inactivo"
+        ? !p.activo
+        : true;
     return coincideTexto && coincideTipo && coincideEstado;
   });
 
-  // --- CONTADORES ---
-  const totalHuevos = productos.filter(p => p.tipo === "huevo").length;
-  const totalAbono = productos.filter(p => p.tipo === "abono").length;
-  const totalAves = productos.filter(p => p.tipo === "ave").length;
+  const totalHuevos = productos.filter((p) => p.tipo === "huevo").length;
+  const totalAbono = productos.filter((p) => p.tipo === "abono").length;
 
-  // --- MANEJO DEL FORMULARIO ---
+  // ---- Handlers ----
   const abrirCrear = () => {
     setEditando(null);
-    setForm({
-      nombre: "", tipo: "huevo", presentacion: "", calidad: "primera",
-      precioUnitario: "", stock: "", stockMinimo: "", unidadMedida: "unidad",
-      activo: true, imagen: null, imagenPreview: null,
-    });
+    setForm(FORM_VACIO);
     setError("");
     setModalOpen(true);
   };
@@ -161,25 +198,40 @@ export default function Productos() {
       unidadMedida: prod.unidadMedida,
       activo: prod.activo,
       imagen: null,
-      imagenPreview: prod.imagenUrl,
+      imagenPreview: prod.imagenUrl || null,
     });
     setError("");
     setModalOpen(true);
   };
 
+  const cambiarTipo = (nuevoTipo) => {
+    setForm((prev) => ({
+      ...prev,
+      tipo: nuevoTipo,
+      presentacion: getPresentaciones(nuevoTipo)[0].value,
+      calidad: getCalidades(nuevoTipo)[0].value,
+      unidadMedida: nuevoTipo === "abono" ? "kg" : "unidad",
+    }));
+  };
+
   const handleImagenChange = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (file) {
       setForm({
         ...form,
         imagen: file,
-        imagenPreview: URL.createObjectURL(file)
+        imagenPreview: URL.createObjectURL(file),
       });
     }
   };
 
+  const limpiarImagen = () => {
+    setForm({ ...form, imagen: null, imagenPreview: null });
+  };
+
   const onSubmit = async (e) => {
     e.preventDefault();
+    setError("");
     try {
       if (editando) {
         await actualizarProducto({
@@ -187,7 +239,7 @@ export default function Productos() {
             id: editando.id,
             precioUnitario: parseFloat(form.precioUnitario),
             stock: parseFloat(form.stock),
-            stockMinimo: parseFloat(form.stockMinimo),
+            stockMinimo: parseFloat(form.stockMinimo) || 0,
             activo: form.activo,
             imagen: form.imagen,
           },
@@ -195,13 +247,13 @@ export default function Productos() {
       } else {
         await crearProducto({
           variables: {
-            nombre: form.nombre,
+            nombre: form.nombre.trim(),
             tipo: form.tipo,
             presentacion: form.presentacion,
             calidad: form.calidad,
             precioUnitario: parseFloat(form.precioUnitario),
             stock: parseFloat(form.stock),
-            stockMinimo: parseFloat(form.stockMinimo),
+            stockMinimo: parseFloat(form.stockMinimo) || 0,
             unidadMedida: form.unidadMedida,
             imagen: form.imagen,
           },
@@ -215,7 +267,8 @@ export default function Productos() {
   };
 
   const onEliminar = async (id) => {
-    if (!window.confirm("¿Eliminar este producto permanentemente?")) return;
+    if (!window.confirm("¿Eliminar este producto permanentemente? Esta acción no se puede deshacer."))
+      return;
     try {
       await eliminarProducto({ variables: { id } });
       refetch();
@@ -224,47 +277,56 @@ export default function Productos() {
     }
   };
 
-  // --- RENDERIZADO ---
+  // ---- Render ----
   return (
     <div className="space-y-6 pb-10">
-
-      {/* HEADER CON IMAGEN */}
-      <div className="relative overflow-hidden rounded-3xl bg-[var(--bg-sidebar)] p-8 shadow-lg">
-        <div className="absolute inset-0 opacity-20 bg-[url('https://images.unsplash.com/photo-1548550023-2bdb3c5beed7?q=80&w=1000')] bg-cover bg-center mix-blend-overlay"></div>
-        <div className="relative z-10 flex items-center gap-4">
-          <div className="p-4 bg-[var(--accent)] rounded-2xl shadow-lg">
-            <Package className="w-10 h-10 text-black" />
-          </div>
-          <div>
-            <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">Catálogo de Productos</h1>
-            <p className="text-white/80 text-lg mt-1">Gestiona y ofrece tus productos avícolas con facilidad</p>
-          </div>
+      {/* HEADER */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-3xl md:text-4xl font-black text-dark tracking-tight flex items-center gap-3">
+            <Package className="w-8 h-8 text-brand-500" /> Productos
+          </h1>
+          <p className="text-gray-500 text-base mt-1 font-medium">
+            Catálogo de productos de tu granja
+          </p>
         </div>
+        <button onClick={abrirCrear} className="btn-primary">
+          <Plus className="w-5 h-5" /> Nuevo Producto
+        </button>
       </div>
 
-      {/* TARJETAS DE RESUMEN */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* TARJETAS RESUMEN */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {[
-          { tipo: "huevo", count: totalHuevos, icon: Egg, color: "text-yellow-500", bg: "bg-yellow-500/10", trend: "+12%" },
-          { tipo: "abono", count: totalAbono, icon: Wheat, color: "text-green-500", bg: "bg-green-500/10", trend: "+0%" },
-          { tipo: "ave", count: totalAves, icon: Bird, color: "text-blue-500", bg: "bg-blue-500/10", trend: "+0%" },
-        ].map((card) => (
-          <div key={card.tipo} className="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-color)] shadow-sm relative overflow-hidden">
-            <div className="flex items-center gap-4 relative z-10">
-              <div className={`p-3 rounded-xl ${card.bg} ${card.color}`}>
-                <card.icon className="w-8 h-8" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-[var(--text-secondary)] uppercase tracking-wider">{TIPO_CONFIG[card.tipo].label}</p>
-                <h3 className="text-3xl font-black text-[var(--text-primary)]">{card.count}</h3>
-                <p className="text-xs font-bold text-green-500 mt-1">↑ {card.trend} vs mes anterior</p>
+          { tipo: "huevo", count: totalHuevos },
+          { tipo: "abono", count: totalAbono },
+        ].map((card) => {
+          const cfg = TIPO_CONFIG[card.tipo];
+          const Icon = cfg.icon;
+          return (
+            <div
+              key={card.tipo}
+              className="bg-[var(--bg-card)] rounded-2xl p-6 border border-[var(--border-color)] shadow-sm"
+            >
+              <div className="flex items-center gap-4">
+                <div className={`p-3 rounded-xl ${cfg.bg} ${cfg.color}`}>
+                  <Icon className="w-8 h-8" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-[var(--text-secondary)] uppercase tracking-wider">
+                    {cfg.label}s
+                  </p>
+                  <h3 className="text-3xl font-black text-[var(--text-primary)]">
+                    {card.count}
+                  </h3>
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {/* FILTROS Y BOTÓN NUEVO */}
+      {/* FILTROS */}
       <div className="flex flex-col lg:flex-row gap-4 items-center justify-between">
         <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
           <div className="relative w-full sm:w-64">
@@ -285,7 +347,6 @@ export default function Productos() {
             <option value="">Todos los tipos</option>
             <option value="huevo">Huevos</option>
             <option value="abono">Abono</option>
-            <option value="ave">Aves</option>
           </select>
           <select
             className="bg-[var(--bg-card)] border border-[var(--border-color)] text-[var(--text-primary)] rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] cursor-pointer"
@@ -297,13 +358,9 @@ export default function Productos() {
             <option value="inactivo">Oculto</option>
           </select>
         </div>
-
-        <button onClick={abrirCrear} className="w-full lg:w-auto flex items-center justify-center gap-2 bg-[var(--accent)] hover:opacity-90 text-[var(--accent-text)] font-black px-6 py-2.5 rounded-xl transition-all shadow-md">
-          <Plus className="w-5 h-5" /> Nuevo Producto
-        </button>
       </div>
 
-      {/* TABLA DE PRODUCTOS */}
+      {/* TABLA */}
       {loading ? (
         <div className="text-center py-12 text-[var(--text-secondary)]">Cargando catálogo...</div>
       ) : (
@@ -329,18 +386,24 @@ export default function Productos() {
                   </tr>
                 ) : (
                   productosFiltrados.map((p) => {
-                    const config = TIPO_CONFIG[p.tipo] || TIPO_CONFIG.huevo;
-                    const Icono = config.icon;
-                    const stockBajo = p.stock <= p.stockMinimo;
-                    const porcentajeStock = Math.min(100, (p.stock / (p.stockMinimo * 10)) * 100);
+                    const cfg = TIPO_CONFIG[p.tipo] || TIPO_CONFIG.huevo;
+                    const Icono = cfg.icon;
+                    const stockBajo = parseFloat(p.stock) <= parseFloat(p.stockMinimo || 0);
 
                     return (
-                      <tr key={p.id} className="border-t border-[var(--border-color)] hover:bg-[var(--bg-main)] transition-colors group">
+                      <tr
+                        key={p.id}
+                        className="border-t border-[var(--border-color)] hover:bg-[var(--bg-main)] transition-colors group"
+                      >
                         <td className="p-4">
                           <div className="flex items-center gap-3">
                             <div className="w-12 h-12 rounded-lg bg-[var(--bg-main)] border border-[var(--border-color)] overflow-hidden flex-shrink-0">
                               {p.imagenUrl ? (
-                                <img src={p.imagenUrl} alt={p.nombre} className="w-full h-full object-cover" />
+                                <img
+                                  src={p.imagenUrl}
+                                  alt={p.nombre}
+                                  className="w-full h-full object-cover"
+                                />
                               ) : (
                                 <div className="w-full h-full flex items-center justify-center text-[var(--text-secondary)]">
                                   <Icono className="w-6 h-6" />
@@ -349,48 +412,63 @@ export default function Productos() {
                             </div>
                             <div>
                               <p className="font-bold text-[var(--text-primary)]">{p.nombre}</p>
-                              <p className="text-xs text-[var(--text-secondary)] font-normal line-clamp-1">{p.presentacion}</p>
+                              <p className="text-xs text-[var(--text-secondary)] font-normal">
+                                {p.presentacion?.replace("_", " ")} · {p.calidad}
+                              </p>
                             </div>
                           </div>
                         </td>
                         <td className="p-4">
-                          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${config.bg} ${config.color}`}>
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold ${cfg.bg} ${cfg.color}`}
+                          >
                             <Icono className="w-3.5 h-3.5" />
-                            {config.label}
+                            {cfg.label}
                           </span>
                         </td>
-                        <td className="p-4 font-bold text-[var(--text-primary)]">Bs. {Number(p.precioUnitario).toFixed(2)}</td>
-                        <td className="p-4">
-                          <div className="flex flex-col gap-1">
-                            <span className={`font-bold flex items-center gap-1 ${stockBajo ? 'text-red-500' : 'text-green-600'}`}>
-                              {p.stock} {p.unidadMedida}
-                              {stockBajo && <AlertTriangle className="w-4 h-4" />}
-                            </span>
-                            <div className="w-full h-1.5 bg-[var(--bg-main)] rounded-full overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${stockBajo ? 'bg-red-500' : 'bg-green-500'}`}
-                                style={{ width: `${porcentajeStock}%` }}
-                              ></div>
-                            </div>
-                          </div>
+                        <td className="p-4 font-bold text-[var(--text-primary)]">
+                          Bs. {Number(p.precioUnitario).toFixed(2)}
                         </td>
                         <td className="p-4">
-                          <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full ${
-                            p.activo ? "bg-green-500/10 text-green-600" : "bg-gray-500/10 text-gray-500"
-                          }`}>
-                            {p.activo ? <CheckCircle2 className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                          <span
+                            className={`font-bold flex items-center gap-1 ${
+                              stockBajo ? "text-red-500" : "text-green-600"
+                            }`}
+                          >
+                            {Number(p.stock).toFixed(2)} {p.unidadMedida}
+                            {stockBajo && <AlertTriangle className="w-4 h-4" />}
+                          </span>
+                        </td>
+                        <td className="p-4">
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full ${
+                              p.activo
+                                ? "bg-green-500/10 text-green-600"
+                                : "bg-gray-500/10 text-gray-500"
+                            }`}
+                          >
+                            {p.activo ? (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            ) : (
+                              <EyeOff className="w-3.5 h-3.5" />
+                            )}
                             {p.activo ? "En tienda" : "Oculto"}
                           </span>
                         </td>
                         <td className="p-4 text-right whitespace-nowrap opacity-50 group-hover:opacity-100 transition-opacity">
                           <div className="flex items-center justify-end gap-1">
-                            <button className="p-2 text-[var(--text-secondary)] hover:text-blue-500 hover:bg-blue-500/10 rounded-lg transition-colors" title="Ver">
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            <button onClick={() => abrirEditar(p)} className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors" title="Editar">
+                            <button
+                              onClick={() => abrirEditar(p)}
+                              className="p-2 text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 rounded-lg transition-colors"
+                              title="Editar"
+                            >
                               <Edit2 className="w-4 h-4" />
                             </button>
-                            <button onClick={() => onEliminar(p.id)} className="p-2 text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors" title="Eliminar">
+                            <button
+                              onClick={() => onEliminar(p.id)}
+                              className="p-2 text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-colors"
+                              title="Eliminar"
+                            >
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </div>
@@ -402,89 +480,210 @@ export default function Productos() {
               </tbody>
             </table>
           </div>
-
-          {/* PAGINACIÓN */}
-          <div className="p-4 border-t border-[var(--border-color)] flex items-center justify-between text-sm text-[var(--text-secondary)]">
-            <span>Mostrando {productosFiltrados.length} productos</span>
-            <div className="flex gap-2">
-              <button className="p-2 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-main)] disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button>
-              <button className="w-8 h-8 rounded-lg bg-[var(--accent)] text-[var(--accent-text)] font-bold">1</button>
-              <button className="p-2 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-main)] disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button>
-            </div>
-          </div>
         </div>
       )}
 
-      {/* MODAL DE CREAR/EDITAR */}
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title={editando ? "Editar Producto" : "Nuevo Producto"}>
+      {/* MODAL */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editando ? "Editar Producto" : "Nuevo Producto"}
+      >
         <form onSubmit={onSubmit} className="space-y-4">
-
-          {/* Subida de Imagen */}
-          <div className="flex flex-col items-center justify-center w-full">
-            <label htmlFor="dropzone-file" className="flex flex-col items-center justify-center w-full h-40 border-2 border-[var(--border-color)] border-dashed rounded-2xl cursor-pointer bg-[var(--bg-main)] hover:bg-[var(--bg-secondary)] transition-colors relative overflow-hidden">
-              {form.imagenPreview ? (
-                <img src={form.imagenPreview} alt="Preview" className="absolute inset-0 w-full h-full object-cover" />
-              ) : (
-                <div className="flex flex-col items-center justify-center pt-5 pb-6">
-                  <Package className="w-8 h-8 mb-2 text-[var(--text-secondary)]" />
-                  <p className="text-sm text-[var(--text-secondary)] font-bold">Subir imagen del producto</p>
-                  <p className="text-xs text-[var(--text-secondary)]">PNG, JPG o WEBP</p>
-                </div>
-              )}
-              <input id="dropzone-file" type="file" accept="image/*" className="hidden" onChange={handleImagenChange} />
+          {/* Imagen */}
+          <div>
+            <label className="text-sm font-bold text-[var(--text-secondary)] mb-2 block">
+              Imagen del producto
             </label>
+            {form.imagenPreview ? (
+              <div className="relative w-full h-40 rounded-2xl overflow-hidden border border-[var(--border-color)]">
+                <img
+                  src={form.imagenPreview}
+                  alt="Preview"
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={limpiarImagen}
+                  className="absolute top-2 right-2 bg-red-500 hover:bg-red-600 text-white rounded-lg px-3 py-1 text-xs font-bold"
+                >
+                  Quitar
+                </button>
+              </div>
+            ) : (
+              <label
+                htmlFor="imagen-producto"
+                className="flex flex-col items-center justify-center w-full h-40 border-2 border-[var(--border-color)] border-dashed rounded-2xl cursor-pointer bg-[var(--bg-main)] hover:bg-[var(--bg-secondary)] transition-colors"
+              >
+                <ImageIcon className="w-8 h-8 mb-2 text-[var(--text-secondary)]" />
+                <p className="text-sm text-[var(--text-secondary)] font-bold">
+                  Subir imagen del producto
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">PNG, JPG o WEBP (máx. 5 MB)</p>
+              </label>
+            )}
+            <input
+              id="imagen-producto"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={handleImagenChange}
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="col-span-2">
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Nombre del Producto *</label>
-              <input required type="text" className="input-field" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Nombre *
+              </label>
+              <input
+                required
+                type="text"
+                className="input-field"
+                value={form.nombre}
+                onChange={(e) => setForm({ ...form, nombre: e.target.value })}
+              />
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Tipo *</label>
-              <select className="input-field" value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Tipo *
+              </label>
+              <select
+                className="input-field"
+                value={form.tipo}
+                onChange={(e) => cambiarTipo(e.target.value)}
+                disabled={!!editando}
+              >
                 <option value="huevo">Huevo</option>
                 <option value="abono">Abono</option>
-                <option value="ave">Ave</option>
               </select>
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Calidad</label>
-              <input type="text" className="input-field" value={form.calidad} onChange={(e) => setForm({ ...form, calidad: e.target.value })} placeholder="Ej: Primera" />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Calidad *
+              </label>
+              <select
+                className="input-field"
+                value={form.calidad}
+                onChange={(e) => setForm({ ...form, calidad: e.target.value })}
+              >
+                {getCalidades(form.tipo).map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </div>
+
             <div className="col-span-2">
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Descripción / Presentación</label>
-              <input type="text" className="input-field" value={form.presentacion} onChange={(e) => setForm({ ...form, presentacion: e.target.value })} placeholder="Ej: Abono orgánico de alta calidad" />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Presentación *
+              </label>
+              <select
+                className="input-field"
+                value={form.presentacion}
+                onChange={(e) => setForm({ ...form, presentacion: e.target.value })}
+                disabled={!!editando}
+              >
+                {getPresentaciones(form.tipo).map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Precio (Bs.) *</label>
-              <input required type="number" step="0.01" className="input-field" value={form.precioUnitario} onChange={(e) => setForm({ ...form, precioUnitario: e.target.value })} />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Precio (Bs.) *
+              </label>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0"
+                className="input-field"
+                value={form.precioUnitario}
+                onChange={(e) => setForm({ ...form, precioUnitario: e.target.value })}
+              />
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Unidad de Medida *</label>
-              <input required type="text" className="input-field" value={form.unidadMedida} onChange={(e) => setForm({ ...form, unidadMedida: e.target.value })} placeholder="Ej: unidad, kg, caja" />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Unidad de medida *
+              </label>
+              <input
+                required
+                type="text"
+                className="input-field"
+                value={form.unidadMedida}
+                onChange={(e) => setForm({ ...form, unidadMedida: e.target.value })}
+                placeholder="unidad, kg, caja"
+              />
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Stock Actual *</label>
-              <input required type="number" step="0.01" className="input-field" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Stock actual *
+              </label>
+              <input
+                required
+                type="number"
+                step="0.01"
+                min="0"
+                className="input-field"
+                value={form.stock}
+                onChange={(e) => setForm({ ...form, stock: e.target.value })}
+              />
             </div>
+
             <div>
-              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">Stock Mínimo</label>
-              <input type="number" step="0.01" className="input-field" value={form.stockMinimo} onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })} />
+              <label className="text-sm font-bold text-[var(--text-secondary)] mb-1 block">
+                Stock mínimo
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                className="input-field"
+                value={form.stockMinimo}
+                onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })}
+              />
             </div>
           </div>
 
           <div className="flex items-center gap-2 pt-2 bg-[var(--bg-main)] p-3 rounded-xl border border-[var(--border-color)]">
-            <input type="checkbox" id="activo" checked={form.activo} onChange={(e) => setForm({ ...form, activo: e.target.checked })} className="w-5 h-5 text-[var(--accent)] rounded focus:ring-[var(--accent)] cursor-pointer" />
-            <label htmlFor="activo" className="text-sm font-bold text-[var(--text-primary)] cursor-pointer select-none">Mostrar en la tienda pública</label>
+            <input
+              type="checkbox"
+              id="activo"
+              checked={form.activo}
+              onChange={(e) => setForm({ ...form, activo: e.target.checked })}
+              className="w-5 h-5 text-[var(--accent)] rounded focus:ring-[var(--accent)] cursor-pointer"
+            />
+            <label
+              htmlFor="activo"
+              className="text-sm font-bold text-[var(--text-primary)] cursor-pointer select-none"
+            >
+              Mostrar en la tienda pública
+            </label>
           </div>
 
-          {error && <div className="bg-red-500/10 text-red-500 p-2 rounded text-sm">{error}</div>}
+          {error && (
+            <div className="bg-red-500/10 text-red-600 p-3 rounded-xl text-sm">{error}</div>
+          )}
 
           <div className="flex justify-end gap-3 pt-4 border-t border-[var(--border-color)]">
-            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">Cancelar</button>
+            <button type="button" onClick={() => setModalOpen(false)} className="btn-secondary">
+              Cancelar
+            </button>
             <button type="submit" disabled={creando || actualizando} className="btn-primary">
-              {creando || actualizando ? "Guardando..." : (editando ? "Guardar Cambios" : "Crear Producto")}
+              {creando || actualizando
+                ? "Guardando..."
+                : editando
+                ? "Guardar Cambios"
+                : "Crear Producto"}
             </button>
           </div>
         </form>

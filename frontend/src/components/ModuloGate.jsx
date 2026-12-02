@@ -4,11 +4,10 @@ import { useModulos } from "../hooks/useModulos";
 import { useAuth } from "../auth/AuthContext";
 
 export function ModuloGate({ codigo, children }) {
-  const { tieneModulo, modulos, loading: loadingModulos } = useModulos();
-  const { usuario, cargando: loadingAuth } = useAuth();
+  const { tieneModulo, loading: loadingModulos, error } = useModulos();
+  const { usuario, cargando: loadingAuth, esSuperadmin } = useAuth();
   const location = useLocation();
 
-  // Si aún está cargando los módulos o la auth
   if (loadingAuth || loadingModulos) {
     return (
       <div className="p-8 flex items-center justify-center">
@@ -20,21 +19,22 @@ export function ModuloGate({ codigo, children }) {
     );
   }
 
-  // Si no hay usuario, al login de admin
   if (!usuario) {
     return <Navigate to="/admin-login" state={{ from: location }} replace />;
   }
 
-  // El superadmin siempre tiene acceso a todo
-  if (usuario.esSuperadmin) {
+  if (esSuperadmin) {
     return children;
   }
 
-  // Solo bloquear si ya hay módulos cargados y el módulo no está
-  if (modulos.length > 0 && !tieneModulo(codigo)) {
+  if (error) {
+    console.warn("ModuloGate: error cargando módulos, dejando pasar");
+    return children;
+  }
+
+  if (!tieneModulo(codigo)) {
     return <Navigate to="/dashboard" replace />;
   }
 
-  // Si modulos.length === 0, dejamos pasar (aún no cargó)
   return children;
 }

@@ -1,14 +1,84 @@
+// src/pages/Clientes.jsx
 import { useState } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
+import { gql } from "@apollo/client";
 import { Search, Plus, Pencil, Trash2, Users } from "lucide-react";
-import {
-  CLIENTES_QUERY,
-  CREAR_CLIENTE,
-  ACTUALIZAR_CLIENTE,
-  ELIMINAR_CLIENTE,
-} from "../graphql/clientes";
 import { useAuth } from "../auth/AuthContext";
 import Modal from "../components/Modal";
+
+// ============================================================
+// QUERIES Y MUTATIONS (locales)
+// ============================================================
+const CLIENTES_QUERY = gql`
+  query GetClientes($busqueda: String) {
+    clientes(busqueda: $busqueda) {
+      id
+      nombres
+      apellidos
+      dni
+      telefono
+      email
+      direccion
+      puedeLoguearse
+      activo
+    }
+  }
+`;
+
+const CREAR_CLIENTE = gql`
+  mutation CrearCliente(
+    $nombres: String!
+    $apellidos: String!
+    $dni: String!
+    $telefono: String!
+    $email: String
+    $direccion: String
+  ) {
+    crearCliente(
+      nombres: $nombres
+      apellidos: $apellidos
+      dni: $dni
+      telefono: $telefono
+      email: $email
+      direccion: $direccion
+    ) {
+      id
+      nombres
+      apellidos
+      dni
+    }
+  }
+`;
+
+const ACTUALIZAR_CLIENTE = gql`
+  mutation ActualizarCliente(
+    $id: ID!
+    $nombres: String
+    $apellidos: String
+    $telefono: String
+    $email: String
+    $direccion: String
+  ) {
+    actualizarCliente(
+      id: $id
+      nombres: $nombres
+      apellidos: $apellidos
+      telefono: $telefono
+      email: $email
+      direccion: $direccion
+    ) {
+      id
+      nombres
+      apellidos
+    }
+  }
+`;
+
+const ELIMINAR_CLIENTE = gql`
+  mutation EliminarCliente($id: ID!) {
+    eliminarCliente(id: $id)
+  }
+`;
 
 const FORM_VACIO = {
   nombres: "",
@@ -30,7 +100,7 @@ export default function Clientes() {
   const [error, setError] = useState("");
 
   const { data, loading, error: qError, refetch } = useQuery(CLIENTES_QUERY, {
-    variables: { busqueda: busqueda || null },
+    variables: { busqueda: busqueda.trim() || null },
     fetchPolicy: "network-only",
   });
 
@@ -70,22 +140,22 @@ export default function Clientes() {
         await actualizarCliente({
           variables: {
             id: editando.id,
-            nombres: form.nombres,
-            apellidos: form.apellidos,
-            telefono: form.telefono,
-            email: form.email || null,
-            direccion: form.direccion,
+            nombres: form.nombres.trim(),
+            apellidos: form.apellidos.trim(),
+            telefono: form.telefono.trim(),
+            email: form.email.trim() || null,
+            direccion: form.direccion.trim(),
           },
         });
       } else {
         await crearCliente({
           variables: {
-            nombres: form.nombres,
-            apellidos: form.apellidos,
-            dni: form.dni,
-            telefono: form.telefono,
-            email: form.email || null,
-            direccion: form.direccion,
+            nombres: form.nombres.trim(),
+            apellidos: form.apellidos.trim(),
+            dni: form.dni.trim(),
+            telefono: form.telefono.trim(),
+            email: form.email.trim() || null,
+            direccion: form.direccion.trim(),
           },
         });
       }
@@ -97,7 +167,7 @@ export default function Clientes() {
   };
 
   const onEliminar = async (id) => {
-    if (!window.confirm("¿Eliminar este cliente?")) return;
+    if (!window.confirm("¿Eliminar este cliente? Esta acción no se puede deshacer.")) return;
     try {
       await eliminarCliente({ variables: { id } });
       refetch();
@@ -129,7 +199,9 @@ export default function Clientes() {
       {qError && (
         <div className="card bg-red-50 border-red-200 text-red-700 p-4">
           <p className="font-bold mb-1">Error al cargar clientes:</p>
-          <p className="text-sm font-mono bg-white p-2 rounded border border-red-200">{qError.message}</p>
+          <p className="text-sm font-mono bg-white p-2 rounded border border-red-200">
+            {qError.message}
+          </p>
         </div>
       )}
 
@@ -172,7 +244,10 @@ export default function Clientes() {
                   </tr>
                 ) : (
                   clientes.map((c) => (
-                    <tr key={c.id} className="border-t border-gray-100 hover:bg-brand-50/30 transition-colors">
+                    <tr
+                      key={c.id}
+                      className="border-t border-gray-100 hover:bg-brand-50/30 transition-colors"
+                    >
                       <td className="p-4 font-bold text-dark">{c.dni}</td>
                       <td className="p-4 text-gray-700">{c.nombres}</td>
                       <td className="p-4 text-gray-700">{c.apellidos}</td>
@@ -210,16 +285,32 @@ export default function Clientes() {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={cerrar} title={editando ? "Editar cliente" : "Nuevo cliente"}>
+      <Modal
+        open={modalOpen}
+        onClose={cerrar}
+        title={editando ? "Editar cliente" : "Nuevo cliente"}
+      >
         <form onSubmit={onSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-sm font-bold text-gray-700 mb-1 block">Nombres *</label>
-              <input name="nombres" className="input-field" value={form.nombres} onChange={onChange} required />
+              <input
+                name="nombres"
+                className="input-field"
+                value={form.nombres}
+                onChange={onChange}
+                required
+              />
             </div>
             <div>
               <label className="text-sm font-bold text-gray-700 mb-1 block">Apellidos *</label>
-              <input name="apellidos" className="input-field" value={form.apellidos} onChange={onChange} required />
+              <input
+                name="apellidos"
+                className="input-field"
+                value={form.apellidos}
+                onChange={onChange}
+                required
+              />
             </div>
             <div>
               <label className="text-sm font-bold text-gray-700 mb-1 block">DNI *</label>
@@ -235,15 +326,32 @@ export default function Clientes() {
             </div>
             <div>
               <label className="text-sm font-bold text-gray-700 mb-1 block">Teléfono *</label>
-              <input name="telefono" className="input-field" value={form.telefono} onChange={onChange} required />
+              <input
+                name="telefono"
+                className="input-field"
+                value={form.telefono}
+                onChange={onChange}
+                required
+              />
             </div>
             <div className="sm:col-span-2">
               <label className="text-sm font-bold text-gray-700 mb-1 block">Email</label>
-              <input name="email" type="email" className="input-field" value={form.email} onChange={onChange} />
+              <input
+                name="email"
+                type="email"
+                className="input-field"
+                value={form.email}
+                onChange={onChange}
+              />
             </div>
             <div className="sm:col-span-2">
               <label className="text-sm font-bold text-gray-700 mb-1 block">Dirección</label>
-              <input name="direccion" className="input-field" value={form.direccion} onChange={onChange} />
+              <input
+                name="direccion"
+                className="input-field"
+                value={form.direccion}
+                onChange={onChange}
+              />
             </div>
           </div>
 
@@ -254,8 +362,14 @@ export default function Clientes() {
           )}
 
           <div className="flex justify-end gap-3 pt-2">
-            <button type="button" onClick={cerrar} className="btn-secondary">Cancelar</button>
-            <button type="submit" disabled={creando || actualizando} className="btn-primary">
+            <button type="button" onClick={cerrar} className="btn-secondary">
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={creando || actualizando}
+              className="btn-primary"
+            >
               {creando || actualizando ? "Guardando..." : "Guardar"}
             </button>
           </div>
