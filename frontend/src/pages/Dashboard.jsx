@@ -24,8 +24,8 @@ dayjs.locale("es");
 // QUERIES
 // ============================================================
 const GET_DASHBOARD = gql`
-  query GetDashboard {
-    dashboard {
+  query GetDashboard($granjaId: ID, $todasGranjas: Boolean!) {
+    dashboard(granjaId: $granjaId, todasGranjas: $todasGranjas) {
       totalClientes
       pedidosHoy
       pedidosSemana
@@ -42,8 +42,8 @@ const GET_DASHBOARD = gql`
 `;
 
 const GET_PRODUCCION_DIARIA = gql`
-  query GetProduccionDiaria($granjaId: ID!, $dias: Int) {
-    produccionDiariaGranja(granjaId: $granjaId, dias: $dias) {
+  query GetProduccionDiaria($granjaId: ID, $todasGranjas: Boolean!, $dias: Int) {
+    produccionDiariaGranja(granjaId: $granjaId, todasGranjas: $todasGranjas, dias: $dias) {
       fecha
       total
       primera
@@ -55,8 +55,8 @@ const GET_PRODUCCION_DIARIA = gql`
 `;
 
 const GET_ALERTAS = gql`
-  query GetAlertas {
-    alertasSanitarias {
+  query GetAlertas($granjaId: ID, $todasGranjas: Boolean!) {
+    alertasSanitarias(granjaId: $granjaId, todasGranjas: $todasGranjas) {
       tipo
       severidad
       mensaje
@@ -66,8 +66,8 @@ const GET_ALERTAS = gql`
 `;
 
 const GET_LOTES = gql`
-  query GetLotes {
-    lotesConAves {
+  query GetLotes($granjaId: ID, $todasGranjas: Boolean!) {
+    lotesConAves(granjaId: $granjaId, todasGranjas: $todasGranjas) {
       id
       codigo
       raza
@@ -78,8 +78,8 @@ const GET_LOTES = gql`
 `;
 
 const GET_VENTAS_RECIENTES = gql`
-  query GetVentasRecientes {
-    ventas {
+  query GetVentasRecientes($granjaId: ID) {
+    ventas(granjaId: $granjaId) {
       id
       fecha
       montoTotal
@@ -115,30 +115,30 @@ export default function Dashboard() {
   const { usuario } = useAuth();
   const { granjaActiva } = useGranja();
   const [diasProduccion, setDiasProduccion] = useState(30);
-
-  // ✅ Fallback robusto: granjaActiva → usuario.granjaId → usuario.granja?.id
-  const granjaId =
-    granjaActiva?.id || usuario?.granjaId || usuario?.granja?.id || null;
+  const roles = usuario?.roles?.map((role) => role.codigo) || [];
+  const esSuperadmin = roles.includes("superadmin") || usuario?.esSuperadmin;
+  const granjaId = granjaActiva?.id || null;
+  const todasGranjas = Boolean(esSuperadmin && !granjaId);
+  const variablesGranja = { granjaId, todasGranjas };
 
   const { data: dataDash, loading: loadingDash } = useQuery(GET_DASHBOARD, {
-    skip: !granjaId,
+    variables: variablesGranja,
     fetchPolicy: "network-only",
   });
   const { data: dataProd } = useQuery(GET_PRODUCCION_DIARIA, {
-    variables: { granjaId, dias: diasProduccion },
-    skip: !granjaId,
+    variables: { ...variablesGranja, dias: diasProduccion },
     fetchPolicy: "network-only",
   });
   const { data: dataAlertas } = useQuery(GET_ALERTAS, {
-    skip: !granjaId,
+    variables: variablesGranja,
     fetchPolicy: "network-only",
   });
   const { data: dataLotes } = useQuery(GET_LOTES, {
-    skip: !granjaId,
+    variables: variablesGranja,
     fetchPolicy: "network-only",
   });
   const { data: dataVentas } = useQuery(GET_VENTAS_RECIENTES, {
-    skip: !granjaId,
+    variables: { granjaId },
     fetchPolicy: "network-only",
   });
 
@@ -233,6 +233,12 @@ export default function Dashboard() {
                 <span className="font-bold text-[var(--accent)]">
                   {granjaActiva.nombre}
                 </span>
+              </>
+            )}
+            {todasGranjas && (
+              <>
+                <span className="text-[var(--border-color)]">·</span>
+                <span className="font-bold text-[var(--accent)]">Todas las granjas</span>
               </>
             )}
           </p>

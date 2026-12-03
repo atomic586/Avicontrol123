@@ -524,17 +524,32 @@ class Query:
 
     @strawberry.field
     def produccion_diaria_granja(
-        self, info: Info, granja_id: strawberry.ID, dias: int = 30
+        self, info: Info, granja_id: Optional[strawberry.ID] = None,
+        dias: int = 30, todas_granjas: bool = False,
     ) -> List[ProduccionDiariaType]:
-        requerir_superadmin(info)
-        granja = Granja.objects.filter(pk=granja_id).first()
-        if not granja:
-            raise ValueError("Granja no encontrada.")
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        qs = Produccion.objects.all()
+        if user.es_superadmin:
+            if granja_id:
+                granja = Granja.objects.filter(pk=granja_id).first()
+                if not granja:
+                    raise ValueError("Granja no encontrada.")
+                qs = qs.filter(granja=granja)
+            elif not todas_granjas:
+                granja = _granja_por_defecto(info)
+                qs = qs.filter(granja=granja)
+        else:
+            if not user.granja_id:
+                raise ValueError("El usuario no tiene una granja asignada.")
+            if granja_id and str(user.granja_id) != str(granja_id):
+                raise ValueError("No tienes acceso a esa granja.")
+            qs = qs.filter(granja_id=user.granja_id)
         hoy = timezone.now().date()
         desde = hoy - timedelta(days=dias)
         resultado = (
-            Produccion.objects
-            .filter(granja=granja, fecha__gte=desde, fecha__lte=hoy)
+            qs.filter(fecha__gte=desde, fecha__lte=hoy)
             .values("fecha")
             .annotate(
                 total=Sum("total"),
@@ -556,10 +571,17 @@ class Query:
 
     # ---- GALPONES ----
     @strawberry.field
-    def galpones(self, info: Info, granja_id: Optional[strawberry.ID] = None) -> List[GalponType]:
-        granja = _granja_por_defecto(info)
-        qs = Galpon.objects.filter(granja=granja)
-        if granja_id and str(granja.pk) != str(granja_id):
+    def galpones(
+        self, info: Info, granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
+    ) -> List[GalponType]:
+        user = usuario_desde_request(info.context.request)
+        if user and user.es_superadmin and todas_granjas and not granja_id:
+            qs = Galpon.objects.all()
+        else:
+            granja = _granja_por_defecto(info)
+            qs = Galpon.objects.filter(granja=granja)
+        if granja_id and (not user or str(granja.pk) != str(granja_id)):
             requerir_acceso_granja(info, granja_id)
             qs = Galpon.objects.filter(granja_id=granja_id)
         return list(qs)
@@ -571,9 +593,20 @@ class Query:
 
     # ---- LOTES ----
     @strawberry.field
-    def lotes(self, info: Info, estado: Optional[str] = None) -> List[LoteType]:
-        granja = _granja_por_defecto(info)
-        qs = Lote.objects.filter(granja=granja)
+    def lotes(
+        self, info: Info, estado: Optional[str] = None,
+        granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
+    ) -> List[LoteType]:
+        user = usuario_desde_request(info.context.request)
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            qs = Lote.objects.filter(granja_id=granja_id)
+        elif user and user.es_superadmin and todas_granjas:
+            qs = Lote.objects.all()
+        else:
+            granja = _granja_por_defecto(info)
+            qs = Lote.objects.filter(granja=granja)
         if estado:
             qs = qs.filter(estado=estado)
         return list(qs)
@@ -600,6 +633,7 @@ class Query:
         granja_id: Optional[strawberry.ID] = None,
         galpon_id: Optional[strawberry.ID] = None,
         etapa: Optional[str] = None,
+        todas_granjas: bool = False,
     ) -> List[LoteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
         
@@ -609,10 +643,13 @@ class Query:
             if not granja:
                 raise ValueError("Granja no encontrada.")
             requerir_acceso_granja(info, granja_id)
+        elif todas_granjas and usuario_desde_request(info.context.request).es_superadmin:
+            granja = None
         else:
             granja = _granja_por_defecto(info)
         
-        qs = Lote.objects.filter(granja=granja).exclude(estado="baja").select_related("galpon")
+        qs = Lote.objects.all() if granja is None else Lote.objects.filter(granja=granja)
+        qs = qs.exclude(estado="baja").select_related("galpon")
         
         if galpon_id:
             qs = qs.filter(galpon_id=galpon_id)
@@ -909,27 +946,43 @@ class Query:
 
     # ---- DASHBOARD ----
     @strawberry.field
-    def dashboard(self, info: Info) -> DashboardType:
-        granja = _granja_por_defecto(info)
+    def dashboard(
+        self, info: Info, granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
+    ) -> DashboardType:
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        if granja_id:
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+            requerir_acceso_granja(info, granja_id)
+            granjas = Granja.objects.filter(pk=granja.pk)
+        elif user.es_superadmin and todas_granjas:
+            granjas = Granja.objects.all()
+        else:
+            granja = _granja_por_defecto(info)
+            granjas = Granja.objects.filter(pk=granja.pk)
         hoy = timezone.now().date()
         inicio_semana = hoy - timedelta(days=hoy.weekday())
         inicio_mes = hoy.replace(day=1)
 
-        total_clientes = Cliente.objects.filter(granja=granja).count()
-        pedidos_hoy = Pedido.objects.filter(granja=granja, fecha_pedido=hoy).count()
+        total_clientes = Cliente.objects.filter(granja__in=granjas).count()
+        pedidos_hoy = Pedido.objects.filter(granja__in=granjas, fecha_pedido=hoy).count()
         pedidos_semana = Pedido.objects.filter(
-            granja=granja, fecha_pedido__gte=inicio_semana
+            granja__in=granjas, fecha_pedido__gte=inicio_semana
         ).count()
         pedidos_mes = Pedido.objects.filter(
-            granja=granja, fecha_pedido__gte=inicio_mes
+            granja__in=granjas, fecha_pedido__gte=inicio_mes
         ).count()
-        ingresos_totales = Venta.objects.filter(granja=granja).aggregate(
+        ingresos_totales = Venta.objects.filter(granja__in=granjas).aggregate(
             t=Sum("monto_total")
         )["t"] or Decimal("0")
 
         top = (
             DetallePedido.objects
-            .filter(pedido__granja=granja, pedido__estado="entregado")
+            .filter(pedido__granja__in=granjas, pedido__estado="entregado")
             .values("producto__nombre")
             .annotate(total=Sum("cantidad"))
             .order_by("-total")
@@ -940,13 +993,13 @@ class Query:
 
         abono_generado_mes_kg = (
             GeneracionAbono.objects.filter(
-                granja=granja, fecha__gte=inicio_mes, fecha__lte=hoy
+                granja__in=granjas, fecha__gte=inicio_mes, fecha__lte=hoy
             ).aggregate(total=Sum("cantidad_kg"))["total"] or Decimal("0")
         )
 
         abono_vendido_mes_kg = Decimal("0")
         detalles_abono = DetallePedido.objects.filter(
-            pedido__granja=granja,
+            pedido__granja__in=granjas,
             pedido__venta__fecha__gte=inicio_mes,
             pedido__venta__fecha__lte=hoy,
             producto__tipo="abono",
@@ -969,12 +1022,12 @@ class Query:
             abono_vendido_mes_kg += detalle.cantidad * kg_por_unidad
 
         insumos_bajos_list = [
-            i for i in Insumo.objects.filter(granja=granja) if i.stock_bajo
+            i for i in Insumo.objects.filter(granja__in=granjas) if i.stock_bajo
         ]
         limite = hoy + timedelta(days=30)
         proximos_vencer = list(
             Insumo.objects.filter(
-                granja=granja,
+                granja__in=granjas,
                 fecha_vencimiento__isnull=False,
                 fecha_vencimiento__gte=hoy,
                 fecha_vencimiento__lte=limite,
@@ -1142,15 +1195,31 @@ class Query:
         return list(ControlRoedores.objects.filter(granja=granja, fecha__gte=desde))
 
     @strawberry.field
-    def alertas_sanitarias(self, info: Info) -> List[AlertaSanitariaType]:
+    def alertas_sanitarias(
+        self, info: Info, granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
+    ) -> List[AlertaSanitariaType]:
         _verificar_modulo(info, "sanidad")
-        granja = _granja_por_defecto(info)
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        if granja_id:
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+            requerir_acceso_granja(info, granja_id)
+            granjas = Granja.objects.filter(pk=granja.pk)
+        elif user.es_superadmin and todas_granjas:
+            granjas = Granja.objects.all()
+        else:
+            granja = _granja_por_defecto(info)
+            granjas = Granja.objects.filter(pk=granja.pk)
         hoy = timezone.now().date()
         limite_vacunas = hoy + timedelta(days=3)
         alertas: List[AlertaSanitariaType] = []
 
         pendientes = PlanSanitario.objects.filter(
-            lote__granja=granja, aplicada=False,
+            lote__granja__in=granjas, aplicada=False,
             fecha_programada__lte=limite_vacunas,
         ).select_related("lote", "vacuna")
         for p in pendientes:
@@ -1167,7 +1236,7 @@ class Query:
             ))
 
         activos = Tratamiento.objects.filter(
-            lote__granja=granja, completado=False,
+            lote__granja__in=granjas, completado=False,
         ).select_related("lote", "medicamento")
         for t in activos:
             if t.periodo_retiro_dias > 0 and t.fecha_inicio:
@@ -1184,7 +1253,7 @@ class Query:
                         fecha_referencia=fecha_limite,
                     ))
 
-        galpones = Galpon.objects.filter(granja=granja, activo=True)
+        galpones = Galpon.objects.filter(granja__in=granjas, activo=True)
         for g in galpones:
             ultima = LimpiezaGalpon.objects.filter(galpon=g).order_by("-fecha").first()
             if not ultima or (hoy - ultima.fecha).days > 30:
@@ -1196,15 +1265,19 @@ class Query:
                     fecha_referencia=ultima.fecha if ultima else None,
                 ))
 
-        ultimo_roedores = ControlRoedores.objects.filter(granja=granja).order_by("-fecha").first()
-        if not ultimo_roedores or (hoy - ultimo_roedores.fecha).days > 60:
-            alertas.append(AlertaSanitariaType(
-                tipo="roedores_vencido",
-                severidad="baja",
-                mensaje="Control de roedores vencido (último hace más de 60 días)",
-                referencia_id=str(ultimo_roedores.id) if ultimo_roedores else None,
-                fecha_referencia=ultimo_roedores.fecha if ultimo_roedores else None,
-            ))
+        for granja in granjas:
+            ultimo_roedores = ControlRoedores.objects.filter(granja=granja).order_by("-fecha").first()
+            if not ultimo_roedores or (hoy - ultimo_roedores.fecha).days > 60:
+                alertas.append(AlertaSanitariaType(
+                    tipo="roedores_vencido",
+                    severidad="baja",
+                    mensaje=(
+                        f"Control de roedores vencido en {granja.nombre} "
+                        "(último hace más de 60 días)"
+                    ),
+                    referencia_id=str(ultimo_roedores.id) if ultimo_roedores else str(granja.id),
+                    fecha_referencia=ultimo_roedores.fecha if ultimo_roedores else None,
+                ))
 
         return alertas
 

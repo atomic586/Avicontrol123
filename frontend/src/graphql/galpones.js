@@ -1,8 +1,8 @@
 import { gql } from "@apollo/client";
 
 export const GALPONES_QUERY = gql`
-  query Galpones($granjaId: ID) {
-    galpones(granjaId: $granjaId) {
+  query Galpones($granjaId: ID, $todasGranjas: Boolean) {
+    galpones(granjaId: $granjaId, todasGranjas: $todasGranjas) {
       id
       granjaId
       codigo

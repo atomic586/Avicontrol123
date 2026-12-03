@@ -6,8 +6,6 @@ import { useModulos } from "../hooks/useModulos";
 
 const ACCESS = {
   granjas: { roles: ["superadmin", "admin_granja", "encargado_produccion"], modulo: "granjas" },
-  galpones: { roles: ["superadmin", "admin_granja", "encargado_produccion"], modulo: "granjas" },
-  lotes: { roles: ["superadmin", "admin_granja", "encargado_produccion"], modulo: "granjas" },
   produccion: { roles: ["superadmin", "admin_granja", "encargado_produccion", "encargado_sanidad"], modulo: "granjas" },
   pedidos: { roles: ["superadmin", "admin_granja", "encargado_ventas"], modulo: "comercializacion" },
   "faq-pedidos": { roles: ["superadmin", "admin_granja", "encargado_ventas"], modulo: "comercializacion" },
@@ -95,7 +93,9 @@ export default function CentroAyuda() {
         target: copy.listTarget || "list",
         title: copy.listTitle,
         body: copy.list,
+        allowClick: copy.listAllowClick,
       },
+      ...(copy.extraSteps || []),
     ] : [
       { target: "heading", title: topic.title, body: topic.summary },
       { target: "action", title: "Acción principal", body: topic.details[1] || topic.details[0] },

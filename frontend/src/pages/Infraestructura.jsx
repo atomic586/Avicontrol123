@@ -9,6 +9,7 @@ import { GRANJAS_QUERY, CREAR_GRANJA } from "../graphql/granjas";
 import { GALPONES_QUERY, CREAR_GALPON } from "../graphql/galpones";
 import { LOTES_QUERY, CREAR_LOTE } from "../graphql/lotes";
 import { useGranja } from "../context/GranjaContext";
+import { useAuth } from "../auth/AuthContext";
 import Modal from "../components/Modal";
 
 const TABS = [
@@ -31,6 +32,9 @@ export default function Infraestructura() {
   const tabInicial = searchParams.get("tab") || "granjas";
   const [tab, setTab] = useState(tabInicial);
   const { granjaActiva } = useGranja();
+  const { usuario } = useAuth();
+  const roles = usuario?.roles?.map((role) => role.codigo) || [];
+  const todasGranjas = (roles.includes("superadmin") || usuario?.esSuperadmin) && !granjaActiva;
 
   useEffect(() => {
     setSearchParams({ tab }, { replace: true });
@@ -45,7 +49,9 @@ export default function Infraestructura() {
         <p className="text-gray-500 text-base mt-1 font-medium">
           {granjaActiva
             ? `Mostrando datos de: ${granjaActiva.codigo} - ${granjaActiva.nombre}`
-            : "Administra granjas, galpones y lotes"}
+            : todasGranjas
+              ? "Mostrando galpones y lotes de todas las granjas"
+              : "Administra granjas, galpones y lotes"}
         </p>
       </div>
 
@@ -70,8 +76,8 @@ export default function Infraestructura() {
       </div>
 
       {tab === "granjas" && <TabGranjas />}
-      {tab === "galpones" && <TabGalpones />}
-      {tab === "lotes" && <TabLotes />}
+      {tab === "galpones" && <TabGalpones granjaActiva={granjaActiva} todasGranjas={todasGranjas} />}
+      {tab === "lotes" && <TabLotes granjaActiva={granjaActiva} todasGranjas={todasGranjas} />}
     </div>
   );
 }
@@ -177,11 +183,10 @@ function TabGranjas() {
 // ============================================================
 // TAB GALPONES
 // ============================================================
-function TabGalpones() {
-  const { granjaActiva } = useGranja();
+function TabGalpones({ granjaActiva, todasGranjas }) {
   const { data: granjasData } = useQuery(GRANJAS_QUERY);
   const { data, loading, refetch } = useQuery(GALPONES_QUERY, {
-    variables: { granjaId: granjaActiva?.id || undefined },
+    variables: { granjaId: granjaActiva?.id || null, todasGranjas },
     fetchPolicy: "network-only",
   });
   const [crearGalpon, { loading: creando }] = useMutation(CREAR_GALPON);
@@ -284,12 +289,14 @@ function TabGalpones() {
 // ============================================================
 // TAB LOTES
 // ============================================================
-function TabLotes() {
-  const { granjaActiva } = useGranja();
+function TabLotes({ granjaActiva, todasGranjas }) {
   const { data: galponesData } = useQuery(GALPONES_QUERY, {
-    variables: { granjaId: granjaActiva?.id || undefined },
+    variables: { granjaId: granjaActiva?.id || null, todasGranjas },
   });
-  const { data, loading, refetch } = useQuery(LOTES_QUERY, { fetchPolicy: "network-only" });
+  const { data, loading, refetch } = useQuery(LOTES_QUERY, {
+    variables: { granjaId: granjaActiva?.id || null, todasGranjas },
+    fetchPolicy: "network-only",
+  });
   const [crearLote, { loading: creando }] = useMutation(CREAR_LOTE);
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
@@ -344,11 +351,8 @@ function TabLotes() {
     setModalOpen(true);
   };
 
-  // Filtrado cliente por granja activa
   const todosLotes = data?.lotes ?? [];
-  const lotes = granjaActiva
-    ? todosLotes.filter((l) => String(l.granjaId) === String(granjaActiva.id))
-    : todosLotes;
+  const lotes = todosLotes;
   const galpones = galponesData?.galpones ?? [];
 
   return (
