@@ -39,6 +39,8 @@ import POS from "./pages/POS";
 import Faenado from "./pages/Faenado";
 import Alimento from "./pages/Alimento";
 import Reparto from "./pages/Reparto";
+import CentroAyuda from "./pages/CentroAyuda";
+import { LearningAssistant } from "./learning/LearningAssistant";
 import { ModuloGate } from "./components/ModuloGate";
 import { ThemeProvider } from "./theme/ThemeContext";
 
@@ -159,6 +161,7 @@ function Rutas() {
       <Route path="/usuarios" element={
         <RutaAdmin><ModuloGate codigo="administracion"><Usuarios /></ModuloGate></RutaAdmin>
       } />
+      <Route path="/ayuda" element={<RutaAdmin><CentroAyuda /></RutaAdmin>} />
 
       {/* ============================================================
           2. LOGIN ADMIN
@@ -189,6 +192,7 @@ export default function App() {
         <GranjaProvider>
           <ThemeProvider>
             <Rutas />
+            <LearningAssistant />
           </ThemeProvider>
         </GranjaProvider>
       </ClienteAuthProvider>

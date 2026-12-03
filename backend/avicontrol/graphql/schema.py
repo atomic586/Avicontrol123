@@ -192,7 +192,9 @@ class DashboardType:
     pedidos_mes: int
     ingresos_totales: Decimal
     producto_mas_vendido: str
-    producto_mas_vendido_cantidad: int
+    # DetallePedido.cantidad admite fracciones (DecimalField), así que GraphQL
+    # debe exponer este agregado como Decimal y no como Int.
+    producto_mas_vendido_cantidad: Decimal
     abono_generado_mes_kg: Decimal
     abono_vendido_mes_kg: Decimal
     insumos_stock_bajo: List[InsumoType]
@@ -934,7 +936,7 @@ class Query:
             .first()
         )
         producto_mas_vendido = top["producto__nombre"] if top else "Sin ventas aún"
-        producto_mas_vendido_cantidad = int(top["total"]) if top else 0
+        producto_mas_vendido_cantidad = top["total"] if top else 0
 
         abono_generado_mes_kg = (
             GeneracionAbono.objects.filter(

@@ -1,9 +1,8 @@
 import { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@apollo/client/react";
+import { useQuery } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import { useSearchParams } from "react-router-dom";
 import { Package, Search, Plus, Edit2, Trash2, Filter, AlertTriangle } from "lucide-react";
-import { useAuth } from "../auth/AuthContext";
 import Modal from "../components/Modal";
 
 // 1. QUERY PARA TRAER LOS INSUMOS
@@ -28,7 +27,6 @@ const INSUMOS_QUERY = gql`
 // const ELIMINAR_INSUMO = gql`...`
 
 export default function Insumos() {
-  const { esSuperadmin, esAdminGranja, esAlmacen } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   
   // Estados locales

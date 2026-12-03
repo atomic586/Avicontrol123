@@ -7,6 +7,7 @@ import {
   UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope,
   FileText, Thermometer, TrendingUp, Factory
 } from "lucide-react";
+import { CircleHelp } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThemeToggle from "./ThemeToggle";
 import { useQuery } from "@apollo/client/react";
@@ -234,7 +235,7 @@ export default function Layout({ children }) {
       {/* SIDEBAR DESKTOP */}
       <aside className="hidden md:flex flex-col w-64 bg-[var(--bg-sidebar)] text-white h-screen sticky top-0 z-20 shadow-2xl">
 
-        <div className="h-24 flex flex-col items-center justify-center border-b border-white/10">
+        <div className="h-24 flex flex-col items-center justify-center border-b border-white/10" data-avicontrol-tour="tour-brand">
           <div className="flex items-center gap-2">
             <span className="text-3xl">🐔</span>
             <div>
@@ -245,7 +246,7 @@ export default function Layout({ children }) {
         </div>
 
         {esSuperadmin && (
-          <div className="px-4 py-4 border-b border-white/10">
+          <div className="px-4 py-4 border-b border-white/10" data-avicontrol-tour="tour-farm-selector">
             <label className="text-[10px] font-bold text-white/50 mb-1.5 block uppercase tracking-widest">
               Granja Activa
             </label>
@@ -264,7 +265,7 @@ export default function Layout({ children }) {
           </div>
         )}
 
-        <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-6 custom-scrollbar">
+        <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-6 custom-scrollbar" data-avicontrol-tour="tour-navigation">
           {menuItems.map((grupo) => {
             const itemsVisibles = grupo.items.filter((i) => i.show);
             if (itemsVisibles.length === 0) return null;
@@ -345,6 +346,10 @@ export default function Layout({ children }) {
           })}
         </nav>
 
+        <Link to="/ayuda" data-avicontrol-tour="tour-help-link" className="mx-3 mb-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-white/75 hover:bg-white/10 hover:text-white">
+          <CircleHelp className="h-5 w-5" aria-hidden="true" /> Ayuda
+        </Link>
+
         <div className="p-4 border-t border-white/10">
           <div className="flex items-center gap-3 mb-3 px-2">
             <div className="w-10 h-10 rounded-full bg-[var(--accent)] text-[var(--accent-text)] flex items-center justify-center font-black text-lg">
@@ -373,7 +378,7 @@ export default function Layout({ children }) {
         <div className="md:hidden fixed inset-0 z-40">
           <div className="absolute inset-0 bg-black/50" onClick={() => setSidebarOpen(false)} />
           <aside className="absolute left-0 top-0 h-full w-64 bg-[var(--bg-sidebar)] text-white shadow-2xl overflow-y-auto">
-            <div className="h-20 flex items-center justify-between px-4 border-b border-white/10">
+            <div className="h-20 flex items-center justify-between px-4 border-b border-white/10" data-avicontrol-tour="tour-brand">
               <div className="flex items-center gap-2">
                 <span className="text-2xl">🐔</span>
                 <span className="text-lg font-black tracking-tight">AVICONTROL</span>
@@ -382,7 +387,7 @@ export default function Layout({ children }) {
                 <span className="text-xl">×</span>
               </button>
             </div>
-            <nav className="py-4 px-3 space-y-4">
+            <nav className="py-4 px-3 space-y-4" data-avicontrol-tour="tour-navigation">
               {menuItems.map((grupo) => {
                 const itemsVisibles = grupo.items.filter((i) => i.show);
                 if (itemsVisibles.length === 0) return null;
@@ -446,6 +451,9 @@ export default function Layout({ children }) {
                 );
               })}
             </nav>
+            <Link to="/ayuda" data-avicontrol-tour="tour-help-link" onClick={() => setSidebarOpen(false)} className="mx-3 mb-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-white/75 hover:bg-white/10 hover:text-white">
+              <CircleHelp className="h-5 w-5" aria-hidden="true" /> Ayuda
+            </Link>
             <div className="p-4 border-t border-white/10">
               <button
                 onClick={handleLogout}
@@ -499,22 +507,27 @@ export default function Layout({ children }) {
         </header>
 
         <header className="md:hidden bg-[var(--bg-card)] border-b border-[var(--border-color)] px-4 h-16 flex items-center justify-between sticky top-0 z-20">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" data-avicontrol-tour="tour-brand">
             <span className="text-2xl">🐔</span>
             <span className="text-lg font-black text-[var(--text-primary)] tracking-tight">AVICONTROL</span>
           </div>
           <div className="flex items-center gap-2">
             <ThemeToggle />
+            <Link to="/ayuda" data-avicontrol-tour="tour-help-link" className="p-2 text-[var(--text-secondary)] bg-[var(--bg-main)] rounded-lg" aria-label="Centro de ayuda">
+              <CircleHelp className="w-5 h-5" />
+            </Link>
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
               className="p-2 text-[var(--text-secondary)] bg-[var(--bg-main)] rounded-lg"
+              data-avicontrol-tour="tour-navigation"
+              aria-label="Abrir menú de navegación"
             >
               <Menu className="w-6 h-6" />
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 md:p-8 max-w-[1400px] mx-auto w-full">
+        <main className="flex-1 p-4 md:p-8 max-w-[1400px] mx-auto w-full" data-avicontrol-tour="tour-page-content">
           {children}
         </main>
       </div>
