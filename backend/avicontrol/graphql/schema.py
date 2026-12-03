@@ -432,11 +432,6 @@ class Query:
         return list(Granja.objects.filter(activo=True).order_by("id"))
 
     @strawberry.field
-    def granjas_publicas(self, info: Info) -> List[GranjaType]:
-         """Listado público de granjas activas (para el portal del cliente)."""
-         return list(Granja.objects.filter(activo=True).order_by("id"))
-
-    @strawberry.field
     def granja_actual(self, info: Info) -> GranjaType:
         return _granja_por_defecto(info)
 
@@ -598,12 +593,31 @@ class Query:
         return list(MovimientoAve.objects.filter(lote=lote).order_by("-fecha", "-id"))
 
     @strawberry.field
-    def lotes_con_aves(self, info: Info) -> List[LoteType]:
+    def lotes_con_aves(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        galpon_id: Optional[strawberry.ID] = None,
+        etapa: Optional[str] = None,
+    ) -> List[LoteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
-        granja = _granja_por_defecto(info)
-        return list(
-            Lote.objects.filter(granja=granja).exclude(estado="baja").select_related("galpon")
-        )
+        
+        # Si viene granja_id, usarla; si no, la del usuario
+        if granja_id:
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+            requerir_acceso_granja(info, granja_id)
+        else:
+            granja = _granja_por_defecto(info)
+        
+        qs = Lote.objects.filter(granja=granja).exclude(estado="baja").select_related("galpon")
+        
+        if galpon_id:
+            qs = qs.filter(galpon_id=galpon_id)
+        if etapa:
+            qs = qs.filter(etapa=etapa)
+        
+        return list(qs)
 
     # ---- CONSUMOS ----
     @strawberry.field
@@ -733,13 +747,28 @@ class Query:
     # ---- ABONO ----
     @strawberry.field
     def generaciones_abono(
-        self, info: Info, estado: Optional[str] = None
+        self, info: Info,
+        estado: Optional[str] = None,
+        granja_id: Optional[strawberry.ID] = None,
+        galpon_id: Optional[strawberry.ID] = None,
     ) -> List[GeneracionAbonoType]:
-        granja = _granja_por_defecto(info)
+        # Si viene granja_id, usarla; si no, la del usuario
+        if granja_id:
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+            requerir_acceso_granja(info, granja_id)
+        else:
+            granja = _granja_por_defecto(info)
+
         qs = GeneracionAbono.objects.filter(granja=granja)
+
         if estado:
             qs = qs.filter(estado=estado)
-        return list(qs)
+        if galpon_id:
+            qs = qs.filter(galpon_id=galpon_id)
+
+        return list(qs.select_related("galpon").order_by("-fecha", "-id"))
 
     # ---- PROVEEDORES / COMPRAS ----
     @strawberry.field
@@ -1053,11 +1082,12 @@ class Query:
     # SANIDAD
     # ============================================================
     @strawberry.field
-    def vacunas(self, info: Info, solo_activas: bool = False) -> List[VacunaType]:
+    def vacunas(self, info: Info, solo_activas: bool = False) -> List[InsumoType]:
         _verificar_modulo(info, "sanidad")
-        qs = Vacuna.objects.all()
+        granja = _granja_por_defecto(info)
+        qs = Insumo.objects.filter(granja=granja, tipo="vacuna")
         if solo_activas:
-            qs = qs.filter(activo=True)
+            qs = qs.filter(activo=True)  # si tienes campo activo
         return list(qs)
 
     @strawberry.field
@@ -1069,7 +1099,7 @@ class Query:
         lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
-        qs = PlanSanitario.objects.filter(lote=lote)
+        qs = PlanSanitario.objects.filter(lote=lote).select_related("insumo", "vacuna")
         if solo_pendientes:
             qs = qs.filter(aplicada=False)
         return list(qs)
@@ -1539,6 +1569,13 @@ class Query:
             .select_related("cliente")
             .prefetch_related("detalles__producto")
         )
+    # En Query
+    @strawberry.field
+    def ambiente_api_key(self, info: Info) -> Optional[str]:
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        granja = _granja_por_defecto(info)
+        config = getattr(granja, "configuracion_modulos", None)
+        return config.ambiente_api_key if config else None
 
 # ============================================================
 # MUTATIONS
@@ -2807,22 +2844,51 @@ class Mutation:
         cantidad_kg: Decimal, estado: str = "fresco",
         lote_id: Optional[strawberry.ID] = None,
         responsable: str = "", observaciones: str = "",
+        producto_id: Optional[strawberry.ID] = None,
     ) -> GeneracionAbonoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
         granja, galpon = _granja_de_galpon(galpon_id)
+        user = usuario_desde_request(info.context.request)
+        
         lote = None
         if lote_id:
             lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
             if not lote:
                 raise ValueError("Lote no encontrado en esta granja.")
+        
         if cantidad_kg < 0:
             raise ValueError("La cantidad no puede ser negativa.")
-        return GeneracionAbono.objects.create(
-            granja=granja, galpon=galpon, lote=lote, fecha=fecha,
-            cantidad_kg=cantidad_kg, estado=estado,
-            responsable=responsable, observaciones=observaciones,
-        )
 
+        # Validar producto si se envía
+        producto = None
+        if producto_id:
+            producto = ProductoGallinaza.objects.filter(pk=producto_id, granja=granja).first()
+            if not producto:
+                raise ValueError("El producto de gallinaza no existe o no pertenece a tu granja.")
+
+        with transaction.atomic():
+            # 1. Creamos el registro de recolección (GeneracionAbono)
+            generacion = GeneracionAbono.objects.create(
+                granja=granja, galpon=galpon, lote=lote, fecha=fecha,
+                cantidad_kg=cantidad_kg, estado=estado,
+                responsable=responsable, observaciones=observaciones,
+            )
+
+            # 2. Si se seleccionó producto, usamos el servicio oficial para sumar stock
+            if producto:
+                from avicontrol.gallinaza_services import registrar_entrada
+                
+                registrar_entrada(
+                    granja=granja,
+                    producto_id=producto.id,
+                    fecha=fecha,
+                    cantidad_kg=abs(cantidad_kg),
+                    origen=f"Recolección Galpón {galpon.codigo}",
+                    observaciones=f"Generado desde producción. Responsable: {responsable}",
+                    usuario=user,
+                )
+
+        return generacion
     # ---- CONFIGURACIÓN TIENDA ----
     @strawberry.mutation
     def actualizar_configuracion_tienda(
@@ -3017,7 +3083,7 @@ class Mutation:
 
     @strawberry.mutation
     def crear_plan_sanitario(
-        self, info: Info, lote_id: strawberry.ID, vacuna_id: strawberry.ID,
+        self, info: Info, lote_id: strawberry.ID, insumo_id: strawberry.ID,
         fecha_programada: date, dosis: str = "", responsable: str = "",
         observaciones: str = "",
     ) -> PlanSanitarioType:
@@ -3027,30 +3093,39 @@ class Mutation:
         lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
         if not lote:
             raise ValueError("Lote no encontrado en esta granja.")
-        vacuna = Vacuna.objects.filter(pk=vacuna_id, activo=True).first()
-        if not vacuna:
-            raise ValueError("Vacuna no encontrada.")
+        insumo = Insumo.objects.filter(
+             pk=insumo_id, granja=granja, tipo="vacuna", activo=True
+        ).first()
+        if not insumo:
+           raise ValueError("Vacuna no encontrada en el inventario.")
         return PlanSanitario.objects.create(
-            lote=lote, vacuna=vacuna, fecha_programada=fecha_programada,
-            dosis=dosis, responsable=responsable, observaciones=observaciones,
-        )
+        lote=lote, insumo=insumo, fecha_programada=fecha_programada,
+        dosis=dosis, responsable=responsable, observaciones=observaciones,
+    )
 
     @strawberry.mutation
     def aplicar_vacuna(
         self, info: Info, plan_id: strawberry.ID,
         fecha_aplicacion: Optional[date] = None,
         responsable: Optional[str] = None,
+        cantidad_usada: Decimal = Decimal("0"),
     ) -> Optional[PlanSanitarioType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_sanidad"])
         _verificar_modulo(info, "sanidad")
         granja = _granja_por_defecto(info)
-        plan = PlanSanitario.objects.filter(pk=plan_id, lote__granja=granja).first()
+        plan = PlanSanitario.objects.filter(pk=plan_id, lote__granja=granja).select_related("insumo").first()
         if not plan:
             return None
+
+        if cantidad_usada > 0 and plan.insumo:
+           if plan.insumo.stock < cantidad_usada:
+               raise ValueError(f"Stock insuficiente de '{plan.insumo.nombre}'.")
+        Insumo.objects.filter(pk=plan.insumo.pk).update(stock=F("stock") - cantidad_usada)
+
         plan.aplicada = True
         plan.fecha_aplicacion = fecha_aplicacion or timezone.now().date()
         if responsable is not None:
-            plan.responsable = responsable
+           plan.responsable = responsable
         plan.save()
         return plan
 
@@ -3059,6 +3134,7 @@ class Mutation:
         self, info: Info, lote_id: strawberry.ID, medicamento_id: strawberry.ID,
         dosis: str, fecha_inicio: date, fecha_fin: Optional[date] = None,
         periodo_retiro_dias: int = 0, motivo: str = "",
+        cantidad_usada: Decimal = Decimal("0"),  # <-- NUEVO
     ) -> TratamientoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_sanidad"])
         _verificar_modulo(info, "sanidad")
@@ -3066,18 +3142,40 @@ class Mutation:
         lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
-        medicamento = Insumo.objects.filter(
+        
+        # Buscar medicamento con bloqueo para evitar race conditions
+        medicamento = Insumo.objects.select_for_update().filter(
             pk=medicamento_id, granja=granja, tipo__in=["medicamento", "vacuna", "vitamina"]
         ).first()
         if not medicamento:
             raise ValueError("Medicamento no encontrado en esta granja.")
+        
         if fecha_fin and fecha_fin < fecha_inicio:
             raise ValueError("La fecha de fin no puede ser anterior a la de inicio.")
-        return Tratamiento.objects.create(
-            lote=lote, medicamento=medicamento, dosis=dosis,
-            fecha_inicio=fecha_inicio, fecha_fin=fecha_fin,
-            periodo_retiro_dias=periodo_retiro_dias, motivo=motivo,
-        )
+        
+        if cantidad_usada < 0:
+            raise ValueError("La cantidad usada no puede ser negativa.")
+        
+        if medicamento.stock < cantidad_usada:
+            raise ValueError(
+                f"Stock insuficiente de '{medicamento.nombre}'. "
+                f"Disponible: {medicamento.stock}, solicitado: {cantidad_usada}."
+            )
+        
+        with transaction.atomic():
+            tratamiento = Tratamiento.objects.create(
+                lote=lote, medicamento=medicamento, dosis=dosis,
+                cantidad_usada=cantidad_usada,  # <-- NUEVO
+                fecha_inicio=fecha_inicio, fecha_fin=fecha_fin,
+                periodo_retiro_dias=periodo_retiro_dias, motivo=motivo,
+            )
+            # Descontar stock
+            if cantidad_usada > 0:
+                Insumo.objects.filter(pk=medicamento.pk).update(
+                    stock=F("stock") - cantidad_usada
+                )
+        
+        return tratamiento
 
     @strawberry.mutation
     def completar_tratamiento(
@@ -3260,16 +3358,23 @@ class Mutation:
         peso_canal_kg: Decimal,
         tipo: str = "parcial",
         responsable: str = "",
-        observaciones: str = "",
+        observaciones: Optional[str] = None,
     ) -> RegistroFaenaType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
         _verificar_modulo(info, "faenado")
         granja = _granja_por_defecto(info)
 
+    # --- Validar responsable obligatorio ---
+        responsable = (responsable or "").strip()
+        if not responsable:
+            raise ValueError("El responsable de la faena es obligatorio.")
+
+    # --- Validar lote ---
         lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
 
+    # --- Validar cantidad ---
         if cantidad_aves <= 0:
             raise ValueError("La cantidad de aves debe ser mayor a 0.")
         if cantidad_aves > lote.aves_actuales:
@@ -3277,6 +3382,8 @@ class Mutation:
                 f"No puedes faenar {cantidad_aves} aves. "
                 f"El lote '{lote.codigo}' solo tiene {lote.aves_actuales} disponibles."
             )
+
+    # --- Validar pesos ---
         if peso_vivo_kg <= 0:
             raise ValueError("El peso vivo debe ser mayor a 0.")
         if peso_canal_kg <= 0:
@@ -3287,7 +3394,13 @@ class Mutation:
                 "(el rendimiento no puede superar el 100%)."
             )
 
+    # --- Validar tipo ---
+        tipos_validos = {t[0] for t in RegistroFaena.TIPOS}
+        if tipo not in tipos_validos:
+            raise ValueError(f"Tipo de faena inválido: '{tipo}'.")
+
         with transaction.atomic():
+            # 1. Crear el RegistroFaena
             registro = RegistroFaena.objects.create(
                 granja=granja,
                 lote=lote,
@@ -3297,18 +3410,70 @@ class Mutation:
                 peso_vivo_kg=peso_vivo_kg,
                 peso_canal_kg=peso_canal_kg,
                 responsable=responsable,
-                observaciones=observaciones,
+                observaciones=observaciones or "",
             )
-            # Registrar el movimiento de aves como "venta" (salida del lote)
+
+        # 2. Registrar el movimiento de aves (salida del lote)
             MovimientoAve.objects.create(
                 lote=lote,
                 galpon=lote.galpon,
-                tipo="venta",
+                tipo="faena",
                 cantidad=cantidad_aves,
                 fecha=fecha,
-                motivo=f"Faena {registro.id}",
+                motivo=f"Faena #{registro.id} ({registro.get_tipo_display()})",
             )
-        return registro
+
+        # 3. ✅ NUEVO: Generar stock de carne
+            producto_carne, _ = Producto.objects.get_or_create(
+                granja=granja,
+                tipo="carne",
+                presentacion="granel",
+                calidad="fresco",
+                defaults={
+                    "nombre": "Carne de ave (canal)",
+                    "unidad_medida": "kg",
+                    "precio_unitario": Decimal("0"),
+                    "stock": Decimal("0"),
+                    "stock_minimo": Decimal("0"),
+                    "activo": True,
+                },
+            )
+        # Sumar el peso canal al stock
+            Producto.objects.filter(pk=producto_carne.pk).update(
+                stock=F("stock") + peso_canal_kg
+            )
+
+        # 4. ✅ NUEVO: Movimiento de stock (trazabilidad)
+            almacen = Almacen.objects.filter(granja=granja, activo=True).first()
+            if almacen:
+                MovimientoStock.objects.create(
+                    granja=granja,
+                    almacen=almacen,
+                    producto=producto_carne,
+                    tipo="entrada",
+                    motivo="produccion",
+                    cantidad=peso_canal_kg,
+                    referencia=f"Faena #{registro.id}",
+                )
+
+        # 5. Auditoría
+            user = usuario_desde_request(info.context.request)
+            Auditoria.objects.create(
+                granja=granja, usuario=user, usuario_texto=user.username,
+                accion="crear", modelo="RegistroFaena",
+                objeto_id=str(registro.id),
+                detalle={
+                    "lote": lote.codigo,
+                    "cantidad_aves": cantidad_aves,
+                    "peso_vivo_kg": str(peso_vivo_kg),
+                    "peso_canal_kg": str(peso_canal_kg),
+                    "rendimiento_pct": str(registro.rendimiento_pct),
+                    "responsable": responsable,
+                    "carne_generada_kg": str(peso_canal_kg),
+                },
+            )
+
+            return registro
 
     # ============================================================
     # FACTURACIÓN INTERNA — RECIBOS (FASE 4)
@@ -3580,32 +3745,194 @@ class Mutation:
     # ============================================================
     # BIOSEGURIDAD Y AMBIENTE — FASE 8
     # ============================================================
+   # avicontrol/schema.py — dentro de class Mutation
+
+# ============================================================
+# AMBIENTE — CARGA MANUAL (SOLO SUPERADMIN, DEBUG/HISTÓRICO)
+# ============================================================
     @strawberry.mutation
-    def registrar_ambiente(
+    def registrar_ambiente_manual(
         self, info: Info, galpon_id: strawberry.ID, fecha: date,
-        temperatura_c: Decimal, humedad_pct: Decimal,
+        temperatura_c: Optional[Decimal] = None,
+        humedad_pct: Optional[Decimal] = None,
         consumo_agua_l: Optional[Decimal] = None,
         observaciones: str = "",
     ) -> RegistroAmbienteType:
-        requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion",
-                            "encargado_sanidad"])
-        _verificar_modulo(info, "ambiente")
+        """
+        Registro MANUAL de una lectura ambiental.
+        - Solo superadmin (los datos reales llegan por `ingesta_sensor_ambiente`).
+        - Útil para: cargar histórico, corregir lecturas erróneas, probar el módulo.
+        """
+        requerir_superadmin(info)                       # 🔒 solo superadmin
+        _verificar_modulo(info, "ambiente")             # 🔒 módulo debe estar activo
+
         granja = _granja_por_defecto(info)
         galpon = Galpon.objects.filter(pk=galpon_id, granja=granja).first()
         if not galpon:
             raise ValueError("Galpón no encontrado.")
-        if not (Decimal("-50") <= temperatura_c <= Decimal("80")):
+
+    # Al menos una métrica
+        if temperatura_c is None and humedad_pct is None and consumo_agua_l is None:
+            raise ValueError("Registra al menos temperatura, humedad o consumo de agua.")
+
+    # Rangos
+        if temperatura_c is not None and not (Decimal("-50") <= temperatura_c <= Decimal("80")):
             raise ValueError("Temperatura fuera de rango razonable (-50 a 80 °C).")
-        if not (Decimal("0") <= humedad_pct <= Decimal("100")):
+        if humedad_pct is not None and not (Decimal("0") <= humedad_pct <= Decimal("100")):
             raise ValueError("La humedad debe estar entre 0 y 100 %.")
         if consumo_agua_l is not None and consumo_agua_l < 0:
             raise ValueError("El consumo de agua no puede ser negativo.")
-        return RegistroAmbiente.objects.create(
-            galpon=galpon, fecha=fecha,
-            temperatura_c=temperatura_c, humedad_pct=humedad_pct,
-            consumo_agua_l=consumo_agua_l, observaciones=observaciones,
+
+    # Marca de origen en observaciones
+        obs_final = (observaciones or "").strip()
+        prefijo = "[MANUAL]"
+        if not obs_final.startswith(prefijo):
+            obs_final = f"{prefijo} {obs_final}".strip()
+
+        registro = RegistroAmbiente.objects.create(
+            galpon=galpon,
+            fecha=fecha,
+            temperatura_c=temperatura_c,
+            humedad_pct=humedad_pct,
+            consumo_agua_l=consumo_agua_l,
+            observaciones=obs_final,
         )
 
+    # Auditoría
+        user = usuario_desde_request(info.context.request)
+        Auditoria.objects.create(
+            granja=granja, usuario=user, usuario_texto=user.username,
+            accion="crear", modelo="RegistroAmbiente",
+            objeto_id=str(registro.id),
+            detalle={
+                "origen": "manual",
+                "galpon": galpon.codigo,
+                "fecha": str(fecha),
+                "temperatura_c": str(temperatura_c) if temperatura_c is not None else None,
+                "humedad_pct": str(humedad_pct) if humedad_pct is not None else None,
+                "consumo_agua_l": str(consumo_agua_l) if consumo_agua_l is not None else None,
+            },
+        )
+
+        return registro
+
+# ============================================================
+# MÓDULO AMBIENTE — HARDWARE / API KEY
+# ============================================================
+
+    @strawberry.mutation
+    def generar_api_key_ambiente(self, info: Info) -> ConfiguracionGranjaType:
+        """Genera (o regenera) la API key para los sensores de esta granja."""
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        granja = _granja_por_defecto(info)
+        config, _ = ConfiguracionGranja.objects.get_or_create(
+            granja=granja, defaults={"modulos_activos": list(MODULOS_DEFAULT)},
+        )
+        config.ambiente_api_key = secrets.token_urlsafe(32)
+        if not config.ambiente_habilitado_en:
+            config.ambiente_habilitado_en = timezone.now()
+        config.save(update_fields=["ambiente_api_key", "ambiente_habilitado_en"])
+        return config
+
+
+    @strawberry.mutation
+    def revocar_api_key_ambiente(self, info: Info) -> ConfiguracionGranjaType:
+        """Revoca la API key. Los sensores dejarán de poder enviar datos."""
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        granja = _granja_por_defecto(info)
+        config, _ = ConfiguracionGranja.objects.get_or_create(granja=granja)
+        config.ambiente_api_key = None
+        config.save(update_fields=["ambiente_api_key"])
+        return config
+
+
+    @strawberry.mutation
+    def toggle_modulo_ambiente(
+        self, info: Info, activo: bool
+    ) -> ConfiguracionGranjaType:
+        """
+        Activa/desactiva el módulo Ambiente para esta granja.
+        - Al activar: genera API key si no existe.
+        - Al desactivar: mantiene la API key (por si se reactiva) pero el módulo
+        deja de estar en `modulos_activos`, así que el Sidebar lo oculta.
+        """
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        granja = _granja_por_defecto(info)
+        config, _ = ConfiguracionGranja.objects.get_or_create(
+            granja=granja, defaults={"modulos_activos": list(MODULOS_DEFAULT)},
+        )
+
+        modulos = set(config.modulos_activos or [])
+        if activo:
+            modulos.add("ambiente")
+        if not config.ambiente_api_key:
+            config.ambiente_api_key = secrets.token_urlsafe(32)
+            config.ambiente_habilitado_en = timezone.now()
+            config.modulos_activos = list(modulos)
+            config.save(update_fields=["modulos_activos", "ambiente_api_key", "ambiente_habilitado_en"])
+        else:
+            modulos.discard("ambiente")
+            config.modulos_activos = list(modulos)
+            config.save(update_fields=["modulos_activos"])
+
+    # Auditoría
+        user = usuario_desde_request(info.context.request)
+        Auditoria.objects.create(
+            granja=granja, usuario=user, usuario_texto=user.username,
+            accion="editar", modelo="ConfiguracionGranja",
+            objeto_id=str(config.id),
+            detalle={"ambiente_activo": activo},
+        )
+        return config
+
+
+    @strawberry.mutation
+    def ingesta_sensor_ambiente(
+        self, info: Info,
+        api_key: str,
+        galpon_codigo: str,
+        temperatura_c: Optional[Decimal] = None,
+        humedad_pct: Optional[Decimal] = None,
+        consumo_agua_l: Optional[Decimal] = None,
+        fecha: Optional[date] = None,
+    ) -> RegistroAmbienteType:
+        """
+        Endpoint de ingesta para sensores físicos.
+        NO requiere sesión de usuario: usa la API key de la granja.
+        El sensor debe enviar: api_key, galpon_codigo y al menos una métrica.
+        """
+        granja = Granja.objects.filter(activo=True).filter(
+            configuracion_modulos__ambiente_api_key=api_key,
+        ).first()
+        if not granja:
+            raise ValueError("API key inválida o granja inactiva.")
+
+        config = getattr(granja, "configuracion_modulos", None)
+        if not config or "ambiente" not in (config.modulos_activos or []):
+            raise ValueError("El módulo Ambiente no está activo para esta granja.")
+
+        galpon = Galpon.objects.filter(granja=granja, codigo=galpon_codigo).first()
+        if not galpon:
+            raise ValueError(f"Galpón '{galpon_codigo}' no encontrado.")
+
+        if temperatura_c is None and humedad_pct is None and consumo_agua_l is None:
+            raise ValueError("El sensor debe enviar al menos una métrica.")
+
+        if temperatura_c is not None and not (Decimal("-50") <= temperatura_c <= Decimal("80")):
+            raise ValueError("Temperatura fuera de rango (-50 a 80 °C).")
+        if humedad_pct is not None and not (Decimal("0") <= humedad_pct <= Decimal("100")):
+            raise ValueError("Humedad fuera de rango (0 a 100 %).")
+        if consumo_agua_l is not None and consumo_agua_l < 0:
+            raise ValueError("Consumo de agua no puede ser negativo.")
+
+        return RegistroAmbiente.objects.create(
+            galpon=galpon,
+            fecha=fecha or timezone.localdate(),
+            temperatura_c=temperatura_c,
+            humedad_pct=humedad_pct,
+            consumo_agua_l=consumo_agua_l,
+            observaciones="",
+        )
     # ============================================================
     # MUTATIONS: FABRICACIÓN DE ALIMENTO (FASE 9.4)
     # ============================================================

@@ -1,15 +1,33 @@
-import { useState } from "react";
+// src/pages/Faenado.jsx
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
-import { Bird, Plus, X, TrendingUp, Calendar } from "lucide-react";
+import {
+  Bird, Plus, X, Calendar, Filter,
+  ChevronLeft, ChevronRight, AlertCircle, CheckCircle2,
+} from "lucide-react";
 import dayjs from "dayjs";
+import { ModuloGate } from "../components/ModuloGate";
+import { useAuth } from "../auth/AuthContext";
 
 // ============================================================
 // QUERIES
 // ============================================================
+const GET_GRANJAS = gql`
+  query GranjasParaFaenado {
+    granjas { id nombre codigo }
+  }
+`;
+
+const GET_GALPONES = gql`
+  query GalponesParaFaenado($granjaId: ID!) {
+    galpones(granjaId: $granjaId) { id codigo }
+  }
+`;
+
 const GET_LOTES = gql`
-  query GetLotesFaenado {
-    lotesConAves {
+  query GetLotesFaenado($granjaId: ID, $galponId: ID) {
+    lotesConAves(granjaId: $granjaId, galponId: $galponId) {
       id
       codigo
       raza
@@ -24,6 +42,7 @@ const GET_REGISTROS_FAENA = gql`
     registrosFaena(loteId: $loteId, fechaDesde: $fechaDesde, fechaHasta: $fechaHasta) {
       id
       loteId
+      lote { id codigo raza }
       fecha
       tipo
       cantidadAves
@@ -32,10 +51,14 @@ const GET_REGISTROS_FAENA = gql`
       rendimientoPct
       responsable
       observaciones
+      creadoEn
     }
   }
 `;
 
+// ============================================================
+// MUTATIONS
+// ============================================================
 const REGISTRAR_FAENA = gql`
   mutation RegistrarFaena(
     $loteId: ID!
@@ -60,148 +83,318 @@ const REGISTRAR_FAENA = gql`
       id
       fecha
       cantidadAves
+      pesoVivoKg
+      pesoCanalKg
       rendimientoPct
     }
   }
 `;
 
 // ============================================================
-// COMPONENTE
+// HELPERS
+// ============================================================
+const getHoy = () => new Date().toISOString().split("T")[0];
+const REGISTROS_POR_PAGINA = 10;
+
+// ============================================================
+// COMPONENTE PRINCIPAL
 // ============================================================
 export default function Faenado() {
-  const [loteSeleccionado, setLoteSeleccionado] = useState("");
-  const [modalOpen, setModalOpen] = useState(false);
+  const { tieneRol, usuario } = useAuth();
+  const esSuperadmin = tieneRol(["superadmin"]);
 
-  const { data: dataLotes } = useQuery(GET_LOTES);
+  // --- FILTROS GLOBALES ---
+  const [filtroGranja, setFiltroGranja] = useState("");
+  const [filtroGalpon, setFiltroGalpon] = useState("");
+  const [filtroLote, setFiltroLote] = useState("");
+  const [fechaDesde, setFechaDesde] = useState("");
+  const [fechaHasta, setFechaHasta] = useState("");
+
+  // --- UI ---
+  const [modalOpen, setModalOpen] = useState(false);
+  const [pagina, setPagina] = useState(1);
+
+  // Auto-asignar granja si no es superadmin
+  useEffect(() => {
+    if (!esSuperadmin && usuario?.granjaId) setFiltroGranja(usuario.granjaId);
+  }, [esSuperadmin, usuario]);
+
+  // Reset en cascada
+  useEffect(() => { setFiltroGalpon(""); setFiltroLote(""); }, [filtroGranja]);
+  useEffect(() => { setFiltroLote(""); }, [filtroGalpon]);
+  useEffect(() => { setPagina(1); }, [filtroGranja, filtroGalpon, filtroLote, fechaDesde, fechaHasta]);
+
+  // --- QUERIES DE FILTROS ---
+  const { data: dataGranjas } = useQuery(GET_GRANJAS, { skip: !esSuperadmin });
+  const granjas = dataGranjas?.granjas ?? [];
+
+  const { data: dataGalpones } = useQuery(GET_GALPONES, {
+    variables: { granjaId: filtroGranja },
+    skip: !filtroGranja,
+    fetchPolicy: "network-only",
+  });
+  const galpones = dataGalpones?.galpones ?? [];
+
+  const { data: dataLotes } = useQuery(GET_LOTES, {
+    variables: {
+      granjaId: filtroGranja || null,
+      galponId: filtroGalpon || null,
+    },
+    skip: !filtroGranja,
+    fetchPolicy: "network-only",
+  });
+  const lotes = dataLotes?.lotesConAves ?? [];
+
+  // --- QUERY DE REGISTROS ---
   const { data: dataRegistros, loading, refetch } = useQuery(GET_REGISTROS_FAENA, {
-    variables: { loteId: loteSeleccionado || null },
+    variables: {
+      loteId: filtroLote || null,
+      fechaDesde: fechaDesde || null,
+      fechaHasta: fechaHasta || null,
+    },
+    fetchPolicy: "network-only",
   });
 
-  const lotes = dataLotes?.lotesConAves || [];
-  const registros = dataRegistros?.registrosFaena || [];
+  const registros = dataRegistros?.registrosFaena ?? [];
 
+  // --- KPIs calculados sobre los registros filtrados ---
   const totalAves = registros.reduce((acc, r) => acc + r.cantidadAves, 0);
-  const totalVivoKg = registros.reduce((acc, r) => acc + parseFloat(r.pesoVivoKg), 0);
-  const totalCanalKg = registros.reduce((acc, r) => acc + parseFloat(r.pesoCanalKg), 0);
+  const totalVivoKg = registros.reduce((acc, r) => acc + parseFloat(r.pesoVivoKg || 0), 0);
+  const totalCanalKg = registros.reduce((acc, r) => acc + parseFloat(r.pesoCanalKg || 0), 0);
   const rendimientoPromedio = totalVivoKg > 0 ? (totalCanalKg / totalVivoKg) * 100 : 0;
 
+  // --- Paginación ---
+  const totalPaginas = Math.ceil(registros.length / REGISTROS_POR_PAGINA);
+  const inicio = (pagina - 1) * REGISTROS_POR_PAGINA;
+  const paginadas = registros.slice(inicio, inicio + REGISTROS_POR_PAGINA);
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-black text-[var(--text-primary)] flex items-center gap-2">
-            <Bird className="w-7 h-7 text-[var(--accent)]" />
-            Faenado
-          </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Registra faenas, calcula rendimiento y controla la salida de aves.
-          </p>
+    <ModuloGate codigo="faenado">
+      <div className="space-y-6">
+        {/* HEADER */}
+        <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
+          <div>
+            <h1 className="text-2xl font-black text-[var(--text-primary)] flex items-center gap-2">
+              <Bird className="w-7 h-7 text-[var(--accent)]" />
+              Faenado
+            </h1>
+            <p className="text-sm text-[var(--text-secondary)] mt-1">
+              Registra faenas, calcula rendimiento y controla la salida de aves.
+            </p>
+          </div>
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex items-center gap-2 bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2.5 rounded-xl font-bold hover:opacity-90 transition-opacity"
+          >
+            <Plus className="w-4 h-4" /> Nueva Faena
+          </button>
         </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2.5 rounded-xl font-bold hover:opacity-90 transition-opacity"
-        >
-          <Plus className="w-4 h-4" /> Nueva Faena
-        </button>
-      </div>
 
-      {/* Filtro */}
-      <div className="bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
-        <label className="text-sm font-bold text-[var(--text-secondary)] mr-3">Lote:</label>
-        <select
-          value={loteSeleccionado}
-          onChange={(e) => setLoteSeleccionado(e.target.value)}
-          className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm font-medium"
-        >
-          <option value="">Todos los lotes</option>
-          {lotes.map((l) => (
-            <option key={l.id} value={l.id}>{l.codigo}</option>
-          ))}
-        </select>
-      </div>
+        {/* FILTROS GLOBALES */}
+        <div className="bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-[var(--text-secondary)]" />
+              <span className="text-xs font-bold text-[var(--text-secondary)] uppercase">
+                Filtros:
+              </span>
+            </div>
 
-      {/* KPIs */}
-      {registros.length > 0 && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <KPI label="Faenas" value={registros.length} />
-          <KPI label="Aves Faenadas" value={totalAves} />
-          <KPI label="Peso Vivo Total" value={`${totalVivoKg.toFixed(2)} kg`} />
-          <KPI label="Rendimiento Promedio" value={`${rendimientoPromedio.toFixed(1)}%`} accent />
-        </div>
-      )}
+            {esSuperadmin && (
+              <select
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+                value={filtroGranja}
+                onChange={(e) => setFiltroGranja(e.target.value)}
+              >
+                <option value="">Todas las granjas</option>
+                {granjas.map((g) => (
+                  <option key={g.id} value={g.id}>{g.codigo} - {g.nombre}</option>
+                ))}
+              </select>
+            )}
 
-      {/* Tabla */}
-      {loading ? (
-        <div className="p-8 text-center text-[var(--text-secondary)]">Cargando faenas...</div>
-      ) : registros.length === 0 ? (
-        <div className="bg-[var(--bg-card)] p-12 rounded-2xl border border-[var(--border-color)] text-center">
-          <Bird className="w-12 h-12 mx-auto text-gray-400 mb-3" />
-          <p className="font-bold text-[var(--text-primary)]">No hay faenas registradas</p>
-          <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Registra tu primera faena para comenzar.
-          </p>
-        </div>
-      ) : (
-        <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-color)] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-[var(--bg-secondary)] border-b border-[var(--border-color)]">
-                <tr>
-                  <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Fecha</th>
-                  <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Lote</th>
-                  <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Tipo</th>
-                  <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Aves</th>
-                  <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Peso Vivo</th>
-                  <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Peso Canal</th>
-                  <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Rendimiento</th>
-                  <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Responsable</th>
-                </tr>
-              </thead>
-              <tbody>
-                {registros.map((r) => {
-                  const lote = lotes.find((l) => l.id === r.loteId);
-                  return (
-                    <tr key={r.id} className="border-b border-[var(--border-color)] last:border-0 hover:bg-[var(--bg-secondary)]">
-                      <td className="px-4 py-3 font-medium">{dayjs(r.fecha).format("DD/MM/YYYY")}</td>
-                      <td className="px-4 py-3 font-bold">{lote?.codigo || "—"}</td>
-                      <td className="px-4 py-3 capitalize">{r.tipo}</td>
-                      <td className="px-4 py-3 text-right font-bold">{r.cantidadAves}</td>
-                      <td className="px-4 py-3 text-right">{parseFloat(r.pesoVivoKg).toFixed(2)} kg</td>
-                      <td className="px-4 py-3 text-right">{parseFloat(r.pesoCanalKg).toFixed(2)} kg</td>
-                      <td className="px-4 py-3 text-right">
-                        <span className="font-black text-[var(--accent)]">{r.rendimientoPct}%</span>
-                      </td>
-                      <td className="px-4 py-3 text-[var(--text-secondary)]">{r.responsable || "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <select
+              className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+              value={filtroGalpon}
+              onChange={(e) => setFiltroGalpon(e.target.value)}
+              disabled={!filtroGranja}
+            >
+              <option value="">Todos los galpones</option>
+              {galpones.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}
+            </select>
+
+            <select
+              className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+              value={filtroLote}
+              onChange={(e) => setFiltroLote(e.target.value)}
+              disabled={!filtroGalpon}
+            >
+              <option value="">Todos los lotes</option>
+              {lotes.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.codigo} ({l.avesActuales} aves)
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[var(--text-secondary)]" />
+              <input
+                type="date"
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+                value={fechaDesde}
+                onChange={(e) => setFechaDesde(e.target.value)}
+                placeholder="Desde"
+              />
+              <span className="text-xs text-[var(--text-secondary)]">→</span>
+              <input
+                type="date"
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl p-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
+                value={fechaHasta}
+                onChange={(e) => setFechaHasta(e.target.value)}
+                placeholder="Hasta"
+              />
+            </div>
+
+            {(fechaDesde || fechaHasta) && (
+              <button
+                onClick={() => { setFechaDesde(""); setFechaHasta(""); }}
+                className="text-xs font-bold text-[var(--accent)] hover:underline"
+              >
+                Limpiar fechas
+              </button>
+            )}
           </div>
         </div>
-      )}
 
-      {modalOpen && (
-        <ModalRegistrarFaena
-          lotes={lotes}
-          loteDefault={loteSeleccionado}
-          onClose={() => setModalOpen(false)}
-          onSuccess={() => {
-            setModalOpen(false);
-            refetch();
-          }}
-        />
-      )}
+        {/* KPIs */}
+        {registros.length > 0 && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <KPI label="Faenas" value={registros.length} />
+            <KPI label="Aves Faenadas" value={totalAves.toLocaleString()} />
+            <KPI label="Peso Vivo Total" value={`${totalVivoKg.toFixed(2)} kg`} />
+            <KPI label="Rendimiento Promedio" value={`${rendimientoPromedio.toFixed(1)}%`} accent />
+          </div>
+        )}
+
+        {/* TABLA */}
+        {loading ? (
+          <div className="p-8 text-center text-[var(--text-secondary)]">Cargando faenas...</div>
+        ) : registros.length === 0 ? (
+          <div className="bg-[var(--bg-card)] p-12 rounded-2xl border border-[var(--border-color)] text-center">
+            <Bird className="w-12 h-12 mx-auto text-gray-400 mb-3" />
+            <p className="font-bold text-[var(--text-primary)]">No hay faenas registradas</p>
+            <p className="text-sm text-[var(--text-secondary)] mt-1">
+              {fechaDesde || fechaHasta || filtroLote || filtroGalpon
+                ? "Prueba cambiando los filtros."
+                : "Registra tu primera faena para comenzar."}
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-color)] overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-[var(--bg-secondary)] border-b border-[var(--border-color)]">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Fecha</th>
+                      <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Lote</th>
+                      <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Tipo</th>
+                      <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Aves</th>
+                      <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Peso Vivo</th>
+                      <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Peso Canal</th>
+                      <th className="px-4 py-3 text-right font-bold text-[var(--text-secondary)] uppercase text-xs">Rendimiento</th>
+                      <th className="px-4 py-3 text-left font-bold text-[var(--text-secondary)] uppercase text-xs">Responsable</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginadas.map((r) => (
+                      <tr
+                        key={r.id}
+                        className="border-b border-[var(--border-color)] last:border-0 hover:bg-[var(--bg-secondary)]"
+                      >
+                        <td className="px-4 py-3 font-medium">
+                          {dayjs(r.fecha).format("DD/MM/YYYY")}
+                        </td>
+                        <td className="px-4 py-3 font-bold">{r.lote?.codigo || "—"}</td>
+                        <td className="px-4 py-3 capitalize">{r.tipo}</td>
+                        <td className="px-4 py-3 text-right font-bold">{r.cantidadAves}</td>
+                        <td className="px-4 py-3 text-right">{parseFloat(r.pesoVivoKg).toFixed(2)} kg</td>
+                        <td className="px-4 py-3 text-right">{parseFloat(r.pesoCanalKg).toFixed(2)} kg</td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="font-black text-[var(--accent)]">{r.rendimientoPct}%</span>
+                        </td>
+                        <td className="px-4 py-3 text-[var(--text-secondary)]">{r.responsable || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {totalPaginas > 1 && (
+              <div className="flex justify-between items-center">
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Página {pagina} de {totalPaginas} · {registros.length} registros
+                </p>
+                <div className="flex gap-1">
+                  <button
+                    onClick={() => setPagina(pagina - 1)}
+                    disabled={pagina === 1}
+                    className="p-2 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-50"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setPagina(pagina + 1)}
+                    disabled={pagina === totalPaginas}
+                    className="p-2 rounded-lg border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-50"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* MODAL */}
+        {modalOpen && (
+          <ModalRegistrarFaena
+            lotes={lotes}
+            loteDefault={filtroLote}
+            onClose={() => setModalOpen(false)}
+            onSuccess={() => {
+              setModalOpen(false);
+              refetch();
+            }}
+          />
+        )}
+      </div>
+    </ModuloGate>
+  );
+}
+
+// ============================================================
+// KPI
+// ============================================================
+function KPI({ label, value, accent }) {
+  return (
+    <div className={`bg-[var(--bg-card)] p-4 rounded-2xl border ${accent ? "border-[var(--accent)]" : "border-[var(--border-color)]"}`}>
+      <p className="text-xs font-bold text-[var(--text-secondary)] uppercase">{label}</p>
+      <p className={`text-2xl font-black mt-1 ${accent ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}`}>
+        {value}
+      </p>
     </div>
   );
 }
 
 // ============================================================
-// MODAL
+// MODAL REGISTRAR FAENA
 // ============================================================
 function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
   const [loteId, setLoteId] = useState(loteDefault || "");
-  const [fecha, setFecha] = useState(new Date().toISOString().split("T")[0]);
+  const [fecha, setFecha] = useState(getHoy());
   const [tipo, setTipo] = useState("parcial");
   const [cantidadAves, setCantidadAves] = useState("");
   const [pesoVivo, setPesoVivo] = useState("");
@@ -209,29 +402,55 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
   const [responsable, setResponsable] = useState("");
   const [obs, setObs] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
 
   const [registrarFaena, { loading }] = useMutation(REGISTRAR_FAENA, {
-    onCompleted: onSuccess,
+    onCompleted: (data) => {
+      const r = data?.registrarFaena;
+      if (r) {
+        setSuccessMsg(`Faena registrada. Rendimiento oficial: ${r.rendimientoPct}%`);
+      }
+      setTimeout(() => {
+        onSuccess();
+      }, 900);
+    },
     onError: (err) => setErrorMsg(err.message),
   });
 
   const loteActual = lotes.find((l) => l.id === loteId);
 
-  // Cálculo de rendimiento en vivo
-  const rendimiento = pesoVivo && pesoCanal
-    ? ((parseFloat(pesoCanal) / parseFloat(pesoVivo)) * 100).toFixed(1)
-    : null;
+  // Preview local de rendimiento (el backend lo recalcula)
+  const rendimientoPreview =
+    pesoVivo && pesoCanal && parseFloat(pesoVivo) > 0
+      ? ((parseFloat(pesoCanal) / parseFloat(pesoVivo)) * 100).toFixed(1)
+      : null;
 
   const handleSubmit = (e) => {
     e.preventDefault();
     setErrorMsg("");
+    setSuccessMsg("");
+
     if (!loteId) return setErrorMsg("Selecciona un lote.");
-    if (!cantidadAves || parseInt(cantidadAves) <= 0) return setErrorMsg("Cantidad inválida.");
-    if (!pesoVivo || parseFloat(pesoVivo) <= 0) return setErrorMsg("Peso vivo inválido.");
-    if (!pesoCanal || parseFloat(pesoCanal) <= 0) return setErrorMsg("Peso canal inválido.");
-    if (parseFloat(pesoCanal) > parseFloat(pesoVivo)) {
-      return setErrorMsg("El peso canal no puede ser mayor al peso vivo.");
+    if (!cantidadAves || parseInt(cantidadAves) <= 0)
+      return setErrorMsg("La cantidad de aves debe ser mayor a 0.");
+
+    if (loteActual && parseInt(cantidadAves) > loteActual.avesActuales) {
+      return setErrorMsg(
+        `No puedes faenar ${cantidadAves} aves del lote '${loteActual.codigo}'. ` +
+        `Solo hay ${loteActual.avesActuales} disponibles.`
+      );
     }
+
+    if (!pesoVivo || parseFloat(pesoVivo) <= 0)
+      return setErrorMsg("El peso vivo debe ser mayor a 0.");
+    if (!pesoCanal || parseFloat(pesoCanal) <= 0)
+      return setErrorMsg("El peso canal debe ser mayor a 0.");
+    if (parseFloat(pesoCanal) > parseFloat(pesoVivo))
+      return setErrorMsg("El peso canal no puede ser mayor al peso vivo.");
+
+    // ✅ Responsable obligatorio
+    if (!responsable.trim())
+      return setErrorMsg("El responsable de la faena es obligatorio.");
 
     registrarFaena({
       variables: {
@@ -241,8 +460,8 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
         cantidadAves: parseInt(cantidadAves),
         pesoVivoKg: parseFloat(pesoVivo),
         pesoCanalKg: parseFloat(pesoCanal),
-        responsable,
-        observaciones: obs,
+        responsable: responsable.trim(),         // ✅ nunca vacío (ya validado)
+        observaciones: obs.trim() || null,       // ✅ null si vacío
       },
     });
   };
@@ -260,13 +479,21 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4 overflow-y-auto">
           {errorMsg && (
-            <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200">
-              {errorMsg}
+            <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm font-medium border border-red-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" /> {errorMsg}
+            </div>
+          )}
+          {successMsg && (
+            <div className="bg-green-50 text-green-700 p-3 rounded-lg text-sm font-medium border border-green-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 flex-shrink-0" /> {successMsg}
             </div>
           )}
 
+          {/* Lote */}
           <div>
-            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Lote</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+              Lote *
+            </label>
             <select
               value={loteId}
               onChange={(e) => setLoteId(e.target.value)}
@@ -282,14 +509,17 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
             </select>
             {loteActual && (
               <p className="text-xs text-[var(--text-secondary)] mt-1">
-                Disponibles: {loteActual.avesActuales} aves
+                Disponibles: <strong>{loteActual.avesActuales}</strong> aves
               </p>
             )}
           </div>
 
+          {/* Fecha + Tipo */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Fecha</label>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+                Fecha *
+              </label>
               <input
                 type="date"
                 value={fecha}
@@ -299,7 +529,9 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Tipo</label>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+                Tipo
+              </label>
               <select
                 value={tipo}
                 onChange={(e) => setTipo(e.target.value)}
@@ -311,21 +543,29 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
             </div>
           </div>
 
+          {/* Cantidad */}
           <div>
-            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Cantidad de Aves</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+              Cantidad de Aves *
+            </label>
             <input
               type="number"
               value={cantidadAves}
               onChange={(e) => setCantidadAves(e.target.value)}
               placeholder="Ej: 50"
+              min="1"
+              max={loteActual?.avesActuales || undefined}
               className="w-full px-3 py-2.5 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl text-sm font-medium"
               required
             />
           </div>
 
+          {/* Pesos */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Peso Vivo (kg)</label>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+                Peso Vivo (kg) *
+              </label>
               <input
                 type="number"
                 step="0.01"
@@ -337,7 +577,9 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Peso Canal (kg)</label>
+              <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+                Peso Canal (kg) *
+              </label>
               <input
                 type="number"
                 step="0.01"
@@ -350,26 +592,39 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
             </div>
           </div>
 
-          {rendimiento && (
+          {/* Preview rendimiento */}
+          {rendimientoPreview && (
             <div className="p-3 bg-[var(--accent)]/10 border border-[var(--accent)] rounded-xl">
-              <p className="text-xs font-bold text-[var(--accent)] uppercase mb-1">Rendimiento calculado</p>
-              <p className="text-2xl font-black text-[var(--accent)]">{rendimiento}%</p>
+              <p className="text-xs font-bold text-[var(--accent)] uppercase mb-1">
+                Rendimiento calculado (preview)
+              </p>
+              <p className="text-2xl font-black text-[var(--accent)]">{rendimientoPreview}%</p>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                El backend recalculará con precisión al guardar.
+              </p>
             </div>
           )}
 
+          {/* Responsable — OBLIGATORIO */}
           <div>
-            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Responsable</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+              Responsable *
+            </label>
             <input
               type="text"
               value={responsable}
               onChange={(e) => setResponsable(e.target.value)}
               placeholder="Ej: Juan Pérez"
               className="w-full px-3 py-2.5 bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl text-sm font-medium"
+              required
             />
           </div>
 
+          {/* Observaciones — OPCIONAL */}
           <div>
-            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">Observaciones</label>
+            <label className="block text-xs font-bold text-[var(--text-secondary)] uppercase mb-1.5">
+              Observaciones
+            </label>
             <textarea
               value={obs}
               onChange={(e) => setObs(e.target.value)}
@@ -379,6 +634,7 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
             />
           </div>
 
+          {/* Botones */}
           <div className="pt-2 flex gap-3">
             <button
               type="button"
@@ -397,20 +653,6 @@ function ModalRegistrarFaena({ lotes, loteDefault, onClose, onSuccess }) {
           </div>
         </form>
       </div>
-    </div>
-  );
-}
-
-// ============================================================
-// KPI
-// ============================================================
-function KPI({ label, value, accent }) {
-  return (
-    <div className={`bg-[var(--bg-card)] p-4 rounded-2xl border ${accent ? "border-[var(--accent)]" : "border-[var(--border-color)]"}`}>
-      <p className="text-xs font-bold text-[var(--text-secondary)] uppercase">{label}</p>
-      <p className={`text-2xl font-black mt-1 ${accent ? "text-[var(--accent)]" : "text-[var(--text-primary)]"}`}>
-        {value}
-      </p>
     </div>
   );
 }

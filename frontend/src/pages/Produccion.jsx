@@ -1,624 +1,731 @@
-import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+// src/pages/Produccion.jsx
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import {
-  Egg, Bird, Plus, Skull, TrendingDown, ArrowRight, Clock, Utensils, Scale, Trash2
+  Egg, Plus, Calendar, RefreshCw, ChevronLeft, ChevronRight,
+  Bird, Utensils, Skull, ArrowRightLeft, Trash2, TrendingDown,
+  Filter, AlertCircle
 } from "lucide-react";
-import { PRODUCCIONES_QUERY, REGISTRAR_PRODUCCION } from "../graphql/produccion";
-import {
-  LOTES_CON_AVES_QUERY,
-  MOVIMIENTOS_AVES_QUERY,
-  AVANZAR_ETAPA_LOTE,
-} from "../graphql/aves";
-import { 
-  CONSUMOS_QUERY, 
-  REGISTRAR_CONSUMO, 
-  ELIMINAR_CONSUMO 
-} from "../graphql/consumos";
 import { useAuth } from "../auth/AuthContext";
-import MovimientoAveModal from "../components/MovimientoAveModal";
-import Modal from "../components/Modal";
 
-const LOTES_QUERY = gql`
-  query LotesParaProduccion {
-    lotes { id codigo raza estado }
+// ============================================================
+// QUERIES
+// ============================================================
+const GRANJAS_QUERY = gql`
+  query GranjasParaProduccion {
+    granjas { id nombre codigo }
   }
 `;
 
-const INSUMOS_QUERY = gql`
-  query InsumosParaConsumo {
-    insumos(tipo: "alimento") {
-      id
-      nombre
-      presentacion
-      stock
-      unidadMedida
+const GALPONES_QUERY = gql`
+  query GalponesParaProduccion($granjaId: ID!) {
+    galpones(granjaId: $granjaId) { id codigo capacidadAves }
+  }
+`;
+
+const LOTES_POR_GALPON_QUERY = gql`
+  query LotesPorGalpon($galponId: ID!) {
+    lotesGalpon(galponId: $galponId) { id codigo raza etapa estado }
+  }
+`;
+
+const PRODUCCIONES_FILTRADAS_QUERY = gql`
+  query ProduccionesFiltradas($granjaId: ID, $loteId: ID, $fechaDesde: Date, $fechaHasta: Date) {
+    producciones(granjaId: $granjaId, loteId: $loteId, fechaDesde: $fechaDesde, fechaHasta: $fechaHasta) {
+      id fecha huevosPrimera huevosSegunda huevosTercera huevosDescartados total
+      loteId granjaId loteCodigo granjaCodigo galponCodigo
     }
   }
 `;
 
-const FORM_VACIO = {
-  loteId: "",
-  fecha: new Date().toISOString().split("T")[0],
-  huevosPrimera: 0,
-  huevosSegunda: 0,
-  huevosTercera: 0,
-  huevosDescartados: 0,
+const MOVIMIENTOS_AVES_QUERY = gql`
+  query MovimientosAves($loteId: ID!) {
+    movimientosAvesLote(loteId: $loteId) {
+      id loteId galponId tipo cantidad fecha motivo creadoEn
+      loteCodigo
+      galponCodigo
+    }
+  }
+`;
+
+const CONSUMOS_QUERY = gql`
+  query ConsumosGranja {
+    consumosGranja {
+      id granjaId loteId insumo { id nombre tipo presentacion } fecha cantidad observaciones
+      loteCodigo
+      galponCodigo
+    }
+  }
+`;
+
+const INSUMOS_ALIMENTO_QUERY = gql`
+  query InsumosAlimento {
+    insumos(tipo: "alimento") { id nombre presentacion stock unidadMedida }
+  }
+`;
+
+// ✅ CORREGIDO: $fecha era String!, ahora Date!
+const REGISTRAR_MOVIMIENTO_AVE = gql`
+  mutation RegistrarMovimientoAve(
+    $loteId: ID!, $tipo: String!, $cantidad: Int!, $fecha: Date!,
+    $motivo: String, $loteDestinoId: ID
+  ) {
+    registrarMovimientoAve(
+      loteId: $loteId, tipo: $tipo, cantidad: $cantidad, fecha: $fecha,
+      motivo: $motivo, loteDestinoId: $loteDestinoId
+    ) { id tipo cantidad fecha }
+  }
+`;
+
+const REGISTRAR_CONSUMO = gql`
+  mutation RegistrarConsumo(
+    $loteId: ID!, $insumoId: ID!, $fecha: Date!, $cantidad: Decimal!, $observaciones: String
+  ) {
+    registrarConsumo(
+      loteId: $loteId, insumoId: $insumoId, fecha: $fecha,
+      cantidad: $cantidad, observaciones: $observaciones
+    ) { id cantidad fecha }
+  }
+`;
+
+const ELIMINAR_CONSUMO = gql`
+  mutation EliminarConsumo($id: ID!) {
+    eliminarConsumo(id: $id)
+  }
+`;
+
+const REGISTRAR_PRODUCCION = gql`
+  mutation RegistrarProduccion($loteId: ID!, $fecha: Date!, $huevosPrimera: Int, $huevosSegunda: Int, $huevosTercera: Int, $huevosDescartados: Int) {
+    registrarProduccion(loteId: $loteId, fecha: $fecha, huevosPrimera: $huevosPrimera, huevosSegunda: $huevosSegunda, huevosTercera: $huevosTercera, huevosDescartados: $huevosDescartados) { id }
+  }
+`;
+
+// ============================================================
+// HELPERS
+// ============================================================
+const getHoy = () => new Date().toISOString().split("T")[0];
+const REGISTROS_POR_PAGINA = 10;
+
+const FORM_HUEVOS_VACIO = {
+  granjaId: "", galponId: "", loteId: "", fecha: getHoy(),
+  huevosPrimera: "", huevosSegunda: "", huevosTercera: "", huevosDescartados: "",
+};
+
+const FORM_MOVIMIENTO_VACIO = {
+  granjaId: "", galponId: "", loteId: "", tipo: "muerte",
+  cantidad: "", fecha: getHoy(), motivo: "", loteDestinoId: "",
 };
 
 const FORM_CONSUMO_VACIO = {
-  loteId: "",
-  insumoId: "",
-  fecha: new Date().toISOString().split("T")[0],
-  cantidad: "",
-  observaciones: "",
+  granjaId: "", galponId: "", loteId: "", insumoId: "",
+  fecha: getHoy(), cantidad: "", observaciones: "",
 };
 
-const ETAPA_LABEL = {
-  cria: "Cría",
-  recria: "Recría",
-  postura: "Postura",
-  descarte: "Descarte",
-};
-
-const ETAPA_COLOR = {
-  cria: "badge-info",
-  recria: "badge-warning",
-  postura: "badge-success",
-  descarte: "badge-danger",
-};
-
-const TIPO_LABEL = {
-  ingreso: "Ingreso",
-  muerte: "Muerte",
-  venta: "Venta",
-  traslado_salida: "Traslado (sale)",
-  traslado_entrada: "Traslado (entra)",
-  descarte: "Descarte",
-  ajuste: "Ajuste",
-};
-
-const TIPO_COLOR = {
-  ingreso: "text-green-600",
-  muerte: "text-red-600",
-  venta: "text-blue-600",
-  traslado_salida: "text-amber-600",
-  traslado_entrada: "text-amber-600",
-  descarte: "text-gray-600",
-  ajuste: "text-purple-600",
-};
-
+// ============================================================
+// COMPONENTE PRINCIPAL
+// ============================================================
 export default function Produccion() {
-  const { tieneRol } = useAuth();
+  const { tieneRol, usuario } = useAuth();
+  const esSuperadmin = tieneRol(["superadmin"]);
   const puedeRegistrar = tieneRol(["superadmin", "admin_granja", "encargado_produccion"]);
   const puedeAlmacen = tieneRol(["superadmin", "admin_granja", "encargado_produccion", "encargado_almacen"]);
 
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = searchParams.get("seccion");
-  const tab = requestedTab === "aves" || requestedTab === "alimento" ? requestedTab : "produccion";
+  const [activeTab, setActiveTab] = useState("huevos");
 
-  // ==========================================
-  // TAB 1: PRODUCCIÓN
-  // ==========================================
-  const [form, setForm] = useState(FORM_VACIO);
-  const [error, setError] = useState("");
-  const [exito, setExito] = useState("");
+  // --- FILTROS GLOBALES ---
+  const [filtroGranja, setFiltroGranja] = useState("");
+  const [filtroGalpon, setFiltroGalpon] = useState("");
+  const [filtroLote, setFiltroLote] = useState("");
 
-  const { data: dataLotes } = useQuery(LOTES_QUERY, { fetchPolicy: "network-only" });
-  const { data, loading, error: qError, refetch } = useQuery(PRODUCCIONES_QUERY, { fetchPolicy: "network-only" });
-  const [registrar, { loading: guardando }] = useMutation(REGISTRAR_PRODUCCION);
+  const { data: dataGranjas } = useQuery(GRANJAS_QUERY, { skip: !esSuperadmin });
+  const granjas = dataGranjas?.granjas ?? [];
 
-  const onChange = (e) => {
-    const { name, value } = e.target;
-    setForm({ ...form, [name]: name === "loteId" || name === "fecha" ? value : parseInt(value) || 0 });
-  };
+  const { data: dataGalpones } = useQuery(GALPONES_QUERY, {
+    variables: { granjaId: filtroGranja },
+    skip: !filtroGranja,
+    fetchPolicy: "network-only",
+  });
+  const galpones = dataGalpones?.galpones ?? [];
 
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    setError("");
-    setExito("");
-    if (!form.loteId) { setError("Debes seleccionar un lote."); return; }
-    try {
-      await registrar({
-        variables: {
-          loteId: form.loteId,
-          fecha: form.fecha,
-          huevosPrimera: form.huevosPrimera,
-          huevosSegunda: form.huevosSegunda,
-          huevosTercera: form.huevosTercera,
-          huevosDescartados: form.huevosDescartados,
-        },
-      });
-      setExito("Producción registrada correctamente.");
-      setForm({ ...FORM_VACIO, loteId: form.loteId });
-      refetch();
-    } catch (err) {
-      setError(err.message);
+  const { data: dataLotes } = useQuery(LOTES_POR_GALPON_QUERY, {
+    variables: { galponId: filtroGalpon },
+    skip: !filtroGalpon,
+    fetchPolicy: "network-only",
+  });
+  const lotes = dataLotes?.lotesGalpon ?? [];
+
+  useEffect(() => {
+    if (!esSuperadmin && usuario?.granjaId) {
+      setFiltroGranja(usuario.granjaId);
     }
-  };
+  }, [esSuperadmin, usuario]);
 
-  const total = form.huevosPrimera + form.huevosSegunda + form.huevosTercera + form.huevosDescartados;
-  const producciones = data?.producciones ?? [];
-  const totalHoy = producciones
-    .filter((p) => p.fecha === new Date().toISOString().split("T")[0])
-    .reduce((a, p) => a + p.total, 0);
+  useEffect(() => { setFiltroGalpon(""); setFiltroLote(""); }, [filtroGranja]);
+  useEffect(() => { setFiltroLote(""); }, [filtroGalpon]);
 
-  // ==========================================
-  // TAB 2: AVES
-  // ==========================================
-  const {
-    data: dataLotesAves,
-    loading: cargandoLotes,
-    refetch: refetchLotesAves,
-  } = useQuery(LOTES_CON_AVES_QUERY, { fetchPolicy: "network-only" });
-
-  const [avanzarEtapa] = useMutation(AVANZAR_ETAPA_LOTE);
-
-  const [modalMovOpen, setModalMovOpen] = useState(false);
-  const [loteSeleccionado, setLoteSeleccionado] = useState(null);
-  const [modalHistorialOpen, setModalHistorialOpen] = useState(false);
-  const [loteHistorial, setLoteHistorial] = useState(null);
-
-  const abrirMovimiento = (lote) => {
-    setLoteSeleccionado(lote);
-    setModalMovOpen(true);
-  };
-
-  const abrirHistorial = (lote) => {
-    setLoteHistorial(lote);
-    setModalHistorialOpen(true);
-  };
-
-  const onAvanzarEtapa = async (lote) => {
-    if (!window.confirm(`¿Avanzar "${lote.codigo}" de "${ETAPA_LABEL[lote.etapa]}" a la siguiente etapa?`)) return;
-    try {
-      await avanzarEtapa({ variables: { loteId: lote.id } });
-      refetchLotesAves();
-    } catch (err) {
-      alert(err.message);
-    }
-  };
-
-  const lotesAves = dataLotesAves?.lotesConAves ?? [];
-
-  // ==========================================
-  // TAB 3: ALIMENTO (CONSUMOS)
-  // ==========================================
-  const [formConsumo, setFormConsumo] = useState(FORM_CONSUMO_VACIO);
-  const [errorConsumo, setErrorConsumo] = useState("");
-  const [exitoConsumo, setExitoConsumo] = useState("");
-
-  const { data: dataInsumos } = useQuery(INSUMOS_QUERY, { fetchPolicy: "network-only" });
-  const { data: dataConsumos, loading: cargandoConsumos, refetch: refetchConsumos } = useQuery(CONSUMOS_QUERY, { fetchPolicy: "network-only" });
-  
-  const [registrarConsumo, { loading: guardandoConsumo }] = useMutation(REGISTRAR_CONSUMO);
-  const [eliminarConsumo] = useMutation(ELIMINAR_CONSUMO);
-
-  const onChangeConsumo = (e) => {
-    setFormConsumo({ ...formConsumo, [e.target.name]: e.target.value });
-  };
-
-  const onSubmitConsumo = async (e) => {
-    e.preventDefault();
-    setErrorConsumo("");
-    setExitoConsumo("");
-    
-    if (!formConsumo.loteId) { setErrorConsumo("Debes seleccionar un lote."); return; }
-    if (!formConsumo.insumoId) { setErrorConsumo("Debes seleccionar un alimento."); return; }
-    if (!formConsumo.cantidad || parseFloat(formConsumo.cantidad) <= 0) { setErrorConsumo("La cantidad debe ser mayor a 0."); return; }
-
-    try {
-      await registrarConsumo({
-        variables: {
-          loteId: formConsumo.loteId,
-          insumoId: formConsumo.insumoId,
-          fecha: formConsumo.fecha,
-          cantidad: parseFloat(formConsumo.cantidad),
-          observaciones: formConsumo.observaciones,
-        },
-      });
-      setExitoConsumo("Consumo registrado. El stock fue descontado.");
-      setFormConsumo({ ...FORM_CONSUMO_VACIO, loteId: formConsumo.loteId });
-      refetchConsumos();
-    } catch (err) {
-      setErrorConsumo(err.message);
-    }
-  };
-
-  const onEliminarConsumo = async (id) => {
-    if (!window.confirm("¿Eliminar este consumo? El stock será devuelto al inventario.")) return;
-    try {
-      await eliminarConsumo({ variables: { id } });
-      refetchConsumos();
-    } catch (err) {
-      alert(err.message);
-    }
-  };
-
-  const consumos = dataConsumos?.consumosGranja ?? [];
-  const insumosAlimento = dataInsumos?.insumos ?? [];
+  const tabs = [
+    { id: "huevos", label: "Registro de Huevos", icon: Egg },
+    { id: "movimientos", label: "Movimientos de Aves", icon: Bird },
+    { id: "consumo", label: "Consumo de Alimento", icon: Utensils },
+  ];
 
   return (
     <div className="space-y-6 pb-10">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-black text-dark tracking-tight flex items-center gap-3">
-            <Egg className="w-8 h-8 text-brand-500" /> Producción
-          </h1>
-          <p className="text-gray-500 text-base mt-1 font-medium">
-            Producción de huevos, control de aves y consumo de alimento
-          </p>
+      <div>
+        <h1 className="text-3xl md:text-4xl font-black text-dark tracking-tight flex items-center gap-3">
+          <Egg className="w-8 h-8 text-brand-500" /> Producción
+        </h1>
+        <p className="text-gray-500 text-base mt-1 font-medium">
+          Registro de huevos, movimientos de aves y consumo de alimento.
+        </p>
+      </div>
+
+      {/* FILTROS GLOBALES */}
+      <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2">
+            <Filter className="w-4 h-4 text-gray-400" />
+            <span className="text-xs font-bold text-gray-500 uppercase">Filtros:</span>
+          </div>
+          {esSuperadmin && (
+            <select className="input-field text-sm py-2 w-auto min-w-[180px]" value={filtroGranja} onChange={(e) => setFiltroGranja(e.target.value)}>
+              <option value="">Todas las granjas</option>
+              {granjas.map((g) => <option key={g.id} value={g.id}>{g.codigo} - {g.nombre}</option>)}
+            </select>
+          )}
+          <select className="input-field text-sm py-2 w-auto min-w-[160px]" value={filtroGalpon} onChange={(e) => setFiltroGalpon(e.target.value)} disabled={!filtroGranja}>
+            <option value="">Todos los galpones</option>
+            {galpones.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}
+          </select>
+          <select className="input-field text-sm py-2 w-auto min-w-[160px]" value={filtroLote} onChange={(e) => setFiltroLote(e.target.value)} disabled={!filtroGalpon}>
+            <option value="">Todos los lotes</option>
+            {lotes.map((l) => <option key={l.id} value={l.id}>{l.codigo}</option>)}
+          </select>
         </div>
       </div>
 
       {/* TABS */}
-      <div className="flex gap-2 border-b border-gray-200">
-        {[
-          { key: "produccion", label: "Producción diaria", icon: Egg },
-          { key: "aves", label: `Aves (${lotesAves.length})`, icon: Bird },
-          { key: "alimento", label: "Consumo Alimento", icon: Utensils },
-        ].map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.key}
-              onClick={() => setSearchParams(t.key === "produccion" ? {} : { seccion: t.key }, { replace: true })}
-              className={`px-4 py-3 font-bold text-sm flex items-center gap-2 border-b-2 transition-colors ${
-                tab === t.key
-                  ? "border-brand-500 text-brand-700"
-                  : "border-transparent text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              <Icon className="w-4 h-4" /> {t.label}
-            </button>
-          );
-        })}
+      <div className="border-b border-gray-200">
+        <nav className="flex space-x-1 overflow-x-auto">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-5 py-3 font-bold text-sm border-b-2 transition-all whitespace-nowrap ${
+                  isActive ? "border-brand-500 text-brand-600" : "border-transparent text-gray-500 hover:text-gray-900"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
-      {/* ============ TAB PRODUCCIÓN ============ */}
-      {tab === "produccion" && (
-        <>
-          {qError && (
-            <div className="card bg-red-50 border-red-200 text-red-700 p-4">
-              <p className="font-bold mb-1">Error al cargar producción:</p>
-              <p className="text-sm font-mono bg-white p-2 rounded border border-red-200">{qError.message}</p>
-            </div>
-          )}
-
-          <div className={puedeRegistrar ? "grid grid-cols-1 lg:grid-cols-3 gap-6" : "grid grid-cols-1 gap-6"}>
-            {puedeRegistrar && (
-              <div className="card lg:col-span-1">
-                <h2 className="text-xl font-black text-dark mb-4">Registrar producción</h2>
-                <form onSubmit={onSubmit} className="space-y-4">
-                  <div>
-                    <label className="text-sm font-bold text-gray-700 mb-1 block">Lote *</label>
-                    <select name="loteId" className="input-field" value={form.loteId} onChange={onChange} required>
-                      <option value="">Selecciona un lote</option>
-                      {dataLotes?.lotes?.map((l) => (
-                        <option key={l.id} value={l.id}>{l.codigo} — {l.raza}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-sm font-bold text-gray-700 mb-1 block">Fecha *</label>
-                    <input type="date" name="fecha" className="input-field" value={form.fecha} onChange={onChange} required />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-sm font-bold text-gray-700 mb-1 block">Primera</label>
-                      <input type="number" name="huevosPrimera" className="input-field" value={form.huevosPrimera} onChange={onChange} min="0" />
-                    </div>
-                    <div>
-                      <label className="text-sm font-bold text-gray-700 mb-1 block">Segunda</label>
-                      <input type="number" name="huevosSegunda" className="input-field" value={form.huevosSegunda} onChange={onChange} min="0" />
-                    </div>
-                    <div>
-                      <label className="text-sm font-bold text-gray-700 mb-1 block">Tercera</label>
-                      <input type="number" name="huevosTercera" className="input-field" value={form.huevosTercera} onChange={onChange} min="0" />
-                    </div>
-                    <div>
-                      <label className="text-sm font-bold text-gray-700 mb-1 block">Descartados</label>
-                      <input type="number" name="huevosDescartados" className="input-field" value={form.huevosDescartados} onChange={onChange} min="0" />
-                    </div>
-                  </div>
-                  <div className="bg-brand-50 p-4 rounded-xl border border-brand-100">
-                    <p className="text-sm font-bold text-brand-800">Total de huevos</p>
-                    <p className="text-3xl font-black text-brand-700">{total.toLocaleString()}</p>
-                  </div>
-                  {error && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200">{error}</div>}
-                  {exito && (
-                    <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg border border-green-200">
-                      <p className="font-bold">{exito}</p>
-                      <p className="text-xs mt-1">El stock de los productos se ha actualizado automáticamente.</p>
-                    </div>
-                  )}
-                  <button type="submit" disabled={guardando} className="btn-primary w-full">
-                    {guardando ? "Guardando..." : "Guardar producción"}
-                  </button>
-                </form>
-              </div>
-            )}
-
-            <div className={puedeRegistrar ? "card lg:col-span-2" : "card"}>
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h2 className="text-xl font-black text-dark">Historial de producción</h2>
-                  <p className="text-sm text-gray-500 mt-1">{producciones.length} registros</p>
-                </div>
-                <div className="bg-brand-50 px-4 py-2 rounded-xl">
-                  <p className="text-xs font-bold text-brand-700 uppercase">Hoy</p>
-                  <p className="text-2xl font-black text-brand-700">{totalHoy.toLocaleString()}</p>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-brand-50 text-brand-800 uppercase text-xs tracking-wider">
-                    <tr>
-                      <th className="text-left p-3 font-bold">Fecha</th>
-                      <th className="text-right p-3 font-bold">1ra</th>
-                      <th className="text-right p-3 font-bold">2da</th>
-                      <th className="text-right p-3 font-bold">3ra</th>
-                      <th className="text-right p-3 font-bold">Desc.</th>
-                      <th className="text-right p-3 font-bold">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {loading ? (
-                      <tr><td colSpan={6} className="p-6 text-center text-gray-500">Cargando...</td></tr>
-                    ) : producciones.length === 0 ? (
-                      <tr><td colSpan={6} className="p-6 text-center text-gray-500">No hay registros aún.</td></tr>
-                    ) : (
-                      producciones.map((p) => (
-                        <tr key={p.id} className="border-t border-gray-100 hover:bg-brand-50/30">
-                          <td className="p-3 font-bold text-dark">{new Date(p.fecha).toLocaleDateString("es-BO")}</td>
-                          <td className="p-3 text-right">{p.huevosPrimera.toLocaleString()}</td>
-                          <td className="p-3 text-right">{p.huevosSegunda.toLocaleString()}</td>
-                          <td className="p-3 text-right">{p.huevosTercera.toLocaleString()}</td>
-                          <td className="p-3 text-right text-red-600">{p.huevosDescartados.toLocaleString()}</td>
-                          <td className="p-3 text-right font-bold text-brand-700">{p.total.toLocaleString()}</td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* ============ TAB AVES ============ */}
-      {tab === "aves" && (
-        <>
-          {cargandoLotes ? (
-            <div className="card text-center py-12 text-gray-500">Cargando lotes...</div>
-          ) : lotesAves.length === 0 ? (
-            <div className="card text-center py-12 text-gray-500">
-              No hay lotes activos. Crea uno desde la sección de lotes.
-            </div>
-          ) : (
-            <div className="card p-0 overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-base">
-                  <thead className="bg-brand-50 text-brand-800 text-sm uppercase tracking-wider">
-                    <tr>
-                      <th className="text-left p-4 font-bold">Lote</th>
-                      <th className="text-left p-4 font-bold">Etapa</th>
-                      <th className="text-right p-4 font-bold">Aves iniciales</th>
-                      <th className="text-right p-4 font-bold">Aves actuales</th>
-                      <th className="text-right p-4 font-bold">Mortalidad</th>
-                      <th className="text-right p-4 font-bold">Edad</th>
-                      <th className="text-right p-4 font-bold">Acciones</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lotesAves.map((l) => (
-                      <tr key={l.id} className="border-t border-gray-100 hover:bg-brand-50/30">
-                        <td className="p-4 font-bold text-dark">
-                          <p>{l.codigo}</p>
-                          <p className="text-xs text-gray-500 font-normal">{l.raza}</p>
-                        </td>
-                        <td className="p-4">
-                          <span className={ETAPA_COLOR[l.etapa] || "badge-info"}>
-                            {ETAPA_LABEL[l.etapa] || l.etapa}
-                          </span>
-                        </td>
-                        <td className="p-4 text-right text-gray-600">{l.cantidadAves.toLocaleString()}</td>
-                        <td className="p-4 text-right font-black text-brand-700">{l.avesActuales.toLocaleString()}</td>
-                        <td className="p-4 text-right">
-                          <span className={l.porcentajeMortalidad > 5 ? "text-red-600 font-bold" : "text-gray-700"}>
-                            {l.porcentajeMortalidad}%
-                          </span>
-                        </td>
-                        <td className="p-4 text-right text-gray-600">
-                          {l.edadSemanas != null ? `${l.edadSemanas} sem` : "—"}
-                        </td>
-                        <td className="p-4 text-right whitespace-nowrap">
-                          {puedeRegistrar && (
-                            <>
-                              <button onClick={() => abrirMovimiento(l)} className="text-brand-700 hover:text-brand-900 hover:bg-brand-50 p-2 rounded-lg" title="Registrar movimiento">
-                                <Plus className="w-4 h-4" />
-                              </button>
-                              <button onClick={() => abrirHistorial(l)} className="text-gray-600 hover:text-gray-900 hover:bg-gray-50 p-2 rounded-lg ml-1" title="Ver historial">
-                                <Clock className="w-4 h-4" />
-                              </button>
-                              {l.etapa !== "descarte" && (
-                                <button onClick={() => onAvanzarEtapa(l)} className="text-green-600 hover:text-green-800 hover:bg-green-50 p-2 rounded-lg ml-1" title="Avanzar etapa">
-                                  <ArrowRight className="w-4 h-4" />
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          <MovimientoAveModal
-            open={modalMovOpen}
-            onClose={() => setModalMovOpen(false)}
-            lote={loteSeleccionado}
-            lotesDisponibles={lotesAves}
-            onSuccess={() => {
-              refetchLotesAves();
-              setModalMovOpen(false);
-            }}
+      <div className="mt-6">
+        {activeTab === "huevos" && (
+          <TabHuevos
+            filtroGranja={filtroGranja}
+            filtroLote={filtroLote}
+            esSuperadmin={esSuperadmin}
+            puedeRegistrar={puedeRegistrar}
+            usuario={usuario}
           />
-
-          <Modal open={modalHistorialOpen} onClose={() => setModalHistorialOpen(false)} title={`Historial — ${loteHistorial?.codigo ?? ""}`}>
-            {loteHistorial && <HistorialLote loteId={loteHistorial.id} />}
-          </Modal>
-        </>
-      )}
-
-      {/* ============ TAB ALIMENTO ============ */}
-      {tab === "alimento" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Formulario de Registro */}
-          {puedeAlmacen && (
-            <div className="card lg:col-span-1 h-fit">
-              <h2 className="text-xl font-black text-dark mb-4 flex items-center gap-2">
-                <Utensils className="w-5 h-5 text-brand-500" /> Registrar consumo
-              </h2>
-              <form onSubmit={onSubmitConsumo} className="space-y-4">
-                <div>
-                  <label className="text-sm font-bold text-gray-700 mb-1 block">Lote *</label>
-                  <select name="loteId" className="input-field" value={formConsumo.loteId} onChange={onChangeConsumo} required>
-                    <option value="">Selecciona un lote</option>
-                    {dataLotes?.lotes?.map((l) => (
-                      <option key={l.id} value={l.id}>{l.codigo} — {l.raza}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-sm font-bold text-gray-700 mb-1 block">Alimento *</label>
-                  <select name="insumoId" className="input-field" value={formConsumo.insumoId} onChange={onChangeConsumo} required>
-                    <option value="">Selecciona un alimento</option>
-                    {insumosAlimento.map((i) => (
-                      <option key={i.id} value={i.id}>{i.nombre} (Stock: {i.stock})</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-sm font-bold text-gray-700 mb-1 block">Cantidad (kg) *</label>
-                    <input type="number" step="0.01" name="cantidad" className="input-field" value={formConsumo.cantidad} onChange={onChangeConsumo} required min="0.01" />
-                  </div>
-                  <div>
-                    <label className="text-sm font-bold text-gray-700 mb-1 block">Fecha *</label>
-                    <input type="date" name="fecha" className="input-field" value={formConsumo.fecha} onChange={onChangeConsumo} required />
-                  </div>
-                </div>
-                <div>
-                  <label className="text-sm font-bold text-gray-700 mb-1 block">Observaciones</label>
-                  <input type="text" name="observaciones" className="input-field" value={formConsumo.observaciones} onChange={onChangeConsumo} placeholder="Opcional..." />
-                </div>
-                
-                {errorConsumo && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200">{errorConsumo}</div>}
-                {exitoConsumo && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg border border-green-200">{exitoConsumo}</div>}
-                
-                <button type="submit" disabled={guardandoConsumo} className="btn-primary w-full">
-                  {guardandoConsumo ? "Guardando..." : "Registrar y descontar stock"}
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* Historial de Consumos */}
-          <div className={puedeAlmacen ? "card lg:col-span-2" : "card lg:col-span-3"}>
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h2 className="text-xl font-black text-dark">Historial de consumo</h2>
-                <p className="text-sm text-gray-500 mt-1">{consumos.length} registros</p>
-              </div>
-            </div>
-            
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-brand-50 text-brand-800 uppercase text-xs tracking-wider">
-                  <tr>
-                    <th className="text-left p-3 font-bold">Fecha</th>
-                    <th className="text-left p-3 font-bold">Lote</th>
-                    <th className="text-left p-3 font-bold">Alimento</th>
-                    <th className="text-right p-3 font-bold">Cantidad</th>
-                    <th className="text-center p-3 font-bold">Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {cargandoConsumos ? (
-                    <tr><td colSpan={5} className="p-6 text-center text-gray-500">Cargando consumos...</td></tr>
-                  ) : consumos.length === 0 ? (
-                    <tr><td colSpan={5} className="p-6 text-center text-gray-500">No hay consumos registrados aún.</td></tr>
-                  ) : (
-                    consumos.map((c) => (
-                      <tr key={c.id} className="border-t border-gray-100 hover:bg-brand-50/30">
-                        <td className="p-3 font-bold text-dark">{new Date(c.fecha).toLocaleDateString("es-BO")}</td>
-                        <td className="p-3 text-gray-600">{c.loteId}</td>
-                        <td className="p-3 text-gray-600">{c.insumoId}</td>
-                        <td className="p-3 text-right font-black text-brand-700">{Number(c.cantidad).toLocaleString()} kg</td>
-                        <td className="p-3 text-center">
-                          {puedeAlmacen && (
-                            <button 
-                              onClick={() => onEliminarConsumo(c.id)}
-                              className="text-red-500 hover:text-red-700 hover:bg-red-50 p-2 rounded-lg transition-colors"
-                              title="Eliminar consumo"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
+        {activeTab === "movimientos" && (
+          <TabMovimientos
+            filtroGranja={filtroGranja}
+            filtroLote={filtroLote}
+            esSuperadmin={esSuperadmin}
+            puedeRegistrar={puedeRegistrar}
+            usuario={usuario}
+          />
+        )}
+        {activeTab === "consumo" && (
+          <TabConsumo
+            filtroGranja={filtroGranja}
+            filtroLote={filtroLote}
+            esSuperadmin={esSuperadmin}
+            puedeAlmacen={puedeAlmacen}
+            usuario={usuario}
+          />
+        )}
+      </div>
     </div>
   );
 }
 
 // ============================================================
-// Sub-componente: Historial de un lote (Aves)
+// TAB 1: REGISTRO DE HUEVOS
 // ============================================================
-function HistorialLote({ loteId }) {
-  const { data, loading, error } = useQuery(MOVIMIENTOS_AVES_QUERY, {
-    variables: { loteId },
+function TabHuevos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usuario }) {
+  const [form, setForm] = useState(FORM_HUEVOS_VACIO);
+  const [error, setError] = useState("");
+  const [exito, setExito] = useState("");
+  const [fechaDesde, setFechaDesde] = useState("");
+  const [fechaHasta, setFechaHasta] = useState("");
+  const [pagina, setPagina] = useState(1);
+
+  const { data: dataGranjas } = useQuery(GRANJAS_QUERY, { skip: !esSuperadmin });
+  const granjas = dataGranjas?.granjas ?? [];
+  const { data: dataGalpones } = useQuery(GALPONES_QUERY, { variables: { granjaId: form.granjaId }, skip: !form.granjaId, fetchPolicy: "network-only" });
+  const galpones = dataGalpones?.galpones ?? [];
+  const { data: dataLotes } = useQuery(LOTES_POR_GALPON_QUERY, { variables: { galponId: form.galponId }, skip: !form.galponId, fetchPolicy: "network-only" });
+  const lotes = dataLotes?.lotesGalpon ?? [];
+
+  const { data: dataProducciones, loading, refetch } = useQuery(PRODUCCIONES_FILTRADAS_QUERY, {
+    variables: { granjaId: filtroGranja || null, loteId: filtroLote || null, fechaDesde: fechaDesde || null, fechaHasta: fechaHasta || null },
     fetchPolicy: "network-only",
   });
+  const producciones = dataProducciones?.producciones ?? [];
+  const [registrar, { loading: guardando }] = useMutation(REGISTRAR_PRODUCCION);
 
-  if (loading) return <p className="text-center py-6 text-gray-500">Cargando historial...</p>;
-  if (error) return <p className="text-red-600 p-4">{error.message}</p>;
+  // ✅ FIX: auto-asignar granjaId para no-superadmin
+  useEffect(() => {
+    if (!esSuperadmin && usuario?.granjaId && !form.granjaId) {
+      setForm((p) => ({ ...p, granjaId: usuario.granjaId }));
+    }
+  }, [esSuperadmin, usuario]);
 
-  const movs = data?.movimientosAvesLote ?? [];
+  useEffect(() => { setForm((p) => ({ ...p, galponId: "", loteId: "" })); }, [form.granjaId]);
+  useEffect(() => { setForm((p) => ({ ...p, loteId: "" })); }, [form.galponId]);
+  useEffect(() => { setPagina(1); }, [filtroGranja, filtroLote, fechaDesde, fechaHasta]);
 
-  if (movs.length === 0) {
-    return <p className="text-center py-6 text-gray-500">Este lote no tiene movimientos registrados.</p>;
-  }
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm({ ...form, [name]: ["granjaId", "galponId", "loteId", "fecha"].includes(name) ? value : value === "" ? "" : parseInt(value) || 0 });
+  };
+
+  const handleFocus = (e) => { if (e.target.value === 0 || e.target.value === "0") e.target.value = ""; };
+  const handleBlur = (e) => { if (e.target.value === "") setForm((p) => ({ ...p, [e.target.name]: 0 })); };
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setError(""); setExito("");
+    if (!form.granjaId || !form.galponId || !form.loteId) return setError("Completa granja, galpón y lote.");
+    try {
+      await registrar({ variables: { loteId: form.loteId, fecha: getHoy(), huevosPrimera: form.huevosPrimera || 0, huevosSegunda: form.huevosSegunda || 0, huevosTercera: form.huevosTercera || 0, huevosDescartados: form.huevosDescartados || 0 } });
+      setExito("Registro guardado.");
+      setForm({ ...FORM_HUEVOS_VACIO, fecha: getHoy(), granjaId: form.granjaId, galponId: form.galponId, loteId: form.loteId });
+      refetch(); setTimeout(() => setExito(""), 4000);
+    } catch (err) { setError(err.message); }
+  };
+
+  const total = (parseInt(form.huevosPrimera) || 0) + (parseInt(form.huevosSegunda) || 0) + (parseInt(form.huevosTercera) || 0) + (parseInt(form.huevosDescartados) || 0);
+  const totalHuevos = producciones.reduce((a, p) => a + (p.total || 0), 0);
+  const totalPaginas = Math.ceil(producciones.length / REGISTROS_POR_PAGINA);
+  const inicio = (pagina - 1) * REGISTROS_POR_PAGINA;
+  const paginadas = producciones.slice(inicio, inicio + REGISTROS_POR_PAGINA);
 
   return (
-    <div className="space-y-2 max-h-96 overflow-y-auto">
-      {movs.map((m) => (
-        <div key={m.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100">
-          <div>
-            <p className={`font-bold text-sm ${TIPO_COLOR[m.tipo] || "text-gray-700"}`}>
-              {TIPO_LABEL[m.tipo] || m.tipo}
-            </p>
-            <p className="text-xs text-gray-500">
-              {new Date(m.fecha).toLocaleDateString("es-BO")}
-              {m.motivo && ` — ${m.motivo}`}
-            </p>
-          </div>
-          <p className="font-black text-lg text-dark">{m.cantidad.toLocaleString()}</p>
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {puedeRegistrar && (
+        <div className="card lg:col-span-1 h-fit bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <h2 className="text-lg font-black text-gray-800 mb-4 flex items-center gap-2"><Plus className="w-5 h-5 text-brand-500" /> Nuevo Registro</h2>
+          <form onSubmit={onSubmit} className="space-y-4">
+            {esSuperadmin && (
+              <div>
+                <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Granja</label>
+                <select name="granjaId" className="input-field" value={form.granjaId} onChange={onChange} required>
+                  <option value="">Selecciona granja</option>
+                  {granjas.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}
+                </select>
+              </div>
+            )}
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Galpón</label>
+              <select name="galponId" className="input-field" value={form.galponId} onChange={onChange} disabled={!form.granjaId} required>
+                <option value="">Selecciona galpón</option>
+                {galpones.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Lote</label>
+              <select name="loteId" className="input-field" value={form.loteId} onChange={onChange} disabled={!form.galponId} required>
+                <option value="">Selecciona lote</option>
+                {lotes.map((l) => <option key={l.id} value={l.id}>{l.codigo}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Fecha</label>
+              <input type="date" name="fecha" className="input-field" value={form.fecha} onChange={onChange} required />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">1ra</label><input type="number" name="huevosPrimera" className="input-field text-center font-bold" value={form.huevosPrimera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">2da</label><input type="number" name="huevosSegunda" className="input-field text-center font-bold" value={form.huevosSegunda} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">3ra</label><input type="number" name="huevosTercera" className="input-field text-center font-bold" value={form.huevosTercera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Desc.</label><input type="number" name="huevosDescartados" className="input-field text-center font-bold" value={form.huevosDescartados} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+            </div>
+            <div className="bg-brand-50 p-4 rounded-xl border border-brand-100">
+              <p className="text-xs font-bold text-brand-700 uppercase">Total</p>
+              <p className="text-3xl font-black text-brand-800">{total.toLocaleString()}</p>
+            </div>
+            {error && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200">{error}</div>}
+            {exito && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg border border-green-200 font-bold">{exito}</div>}
+            <button type="submit" disabled={guardando} className="btn-primary w-full py-3">{guardando ? "Guardando..." : "Guardar"}</button>
+          </form>
         </div>
-      ))}
+      )}
+
+      <div className={puedeRegistrar ? "lg:col-span-2" : "lg:col-span-3"}>
+        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <div className="flex justify-between items-center mb-4">
+            <h2 className="text-lg font-black text-gray-800 flex items-center gap-2"><Calendar className="w-5 h-5 text-gray-400" /> Historial</h2>
+            <div className="bg-gray-100 px-4 py-2 rounded-lg">
+              <p className="text-xs font-bold text-gray-500 uppercase">Total</p>
+              <p className="text-lg font-black text-gray-800">{totalHuevos.toLocaleString()} huevos</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 mb-4 p-3 bg-gray-50 rounded-xl">
+            <div><label className="text-[10px] font-bold text-gray-500 uppercase mb-1 block">Desde</label><input type="date" className="input-field text-sm py-1.5" value={fechaDesde} onChange={(e) => setFechaDesde(e.target.value)} /></div>
+            <div><label className="text-[10px] font-bold text-gray-500 uppercase mb-1 block">Hasta</label><input type="date" className="input-field text-sm py-1.5" value={fechaHasta} onChange={(e) => setFechaHasta(e.target.value)} /></div>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-gray-200">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider font-bold">
+                <tr><th className="p-3 text-left">Fecha</th><th className="p-3 text-left">Ubicación</th><th className="p-3 text-left">Lote</th><th className="p-3 text-right">1ra</th><th className="p-3 text-right">2da</th><th className="p-3 text-right">3ra</th><th className="p-3 text-right text-red-500">Desc.</th><th className="p-3 text-right">Total</th></tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {loading ? <tr><td colSpan={8} className="p-6 text-center text-gray-400">Cargando...</td></tr>
+                : paginadas.length === 0 ? <tr><td colSpan={8} className="p-6 text-center text-gray-400">Sin registros.</td></tr>
+                : paginadas.map((p) => (
+                  <tr key={p.id} className="hover:bg-brand-50/40">
+                    <td className="p-3 font-bold text-gray-800">{new Date(p.fecha).toLocaleDateString("es-BO")}</td>
+                    <td className="p-3"><p className="font-bold text-gray-700">{p.granjaCodigo}</p><p className="text-xs text-gray-400">Galpón: {p.galponCodigo}</p></td>
+                    <td className="p-3 font-black text-brand-700">{p.loteCodigo}</td>
+                    <td className="p-3 text-right">{p.huevosPrimera}</td>
+                    <td className="p-3 text-right">{p.huevosSegunda}</td>
+                    <td className="p-3 text-right">{p.huevosTercera}</td>
+                    <td className="p-3 text-right text-red-500">{p.huevosDescartados}</td>
+                    <td className="p-3 text-right font-black text-gray-800">{p.total}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {totalPaginas > 1 && (
+            <div className="flex justify-between items-center mt-4 pt-4 border-t border-gray-100">
+              <p className="text-xs text-gray-500">Página {pagina} de {totalPaginas}</p>
+              <div className="flex gap-1">
+                <button onClick={() => setPagina(pagina - 1)} disabled={pagina === 1} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button>
+                <button onClick={() => setPagina(pagina + 1)} disabled={pagina === totalPaginas} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// TAB 2: MOVIMIENTOS DE AVES
+// ============================================================
+function TabMovimientos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usuario }) {
+  const [form, setForm] = useState(FORM_MOVIMIENTO_VACIO);
+  const [error, setError] = useState("");
+  const [exito, setExito] = useState("");
+  const [pagina, setPagina] = useState(1);
+
+  const { data: dataGranjas } = useQuery(GRANJAS_QUERY, { skip: !esSuperadmin });
+  const granjas = dataGranjas?.granjas ?? [];
+  const { data: dataGalpones } = useQuery(GALPONES_QUERY, { variables: { granjaId: form.granjaId }, skip: !form.granjaId, fetchPolicy: "network-only" });
+  const galpones = dataGalpones?.galpones ?? [];
+  const { data: dataLotes } = useQuery(LOTES_POR_GALPON_QUERY, { variables: { galponId: form.galponId }, skip: !form.galponId, fetchPolicy: "network-only" });
+  const lotes = dataLotes?.lotesGalpon ?? [];
+
+  const { data: dataMovimientos, loading, refetch } = useQuery(MOVIMIENTOS_AVES_QUERY, {
+    variables: { loteId: filtroLote || form.loteId || "" },
+    skip: !filtroLote && !form.loteId,
+    fetchPolicy: "network-only",
+  });
+  const movimientos = dataMovimientos?.movimientosAvesLote ?? [];
+
+  const [registrar, { loading: guardando }] = useMutation(REGISTRAR_MOVIMIENTO_AVE);
+
+  // ✅ FIX: auto-asignar granjaId para no-superadmin
+  useEffect(() => {
+    if (!esSuperadmin && usuario?.granjaId && !form.granjaId) {
+      setForm((p) => ({ ...p, granjaId: usuario.granjaId }));
+    }
+  }, [esSuperadmin, usuario]);
+
+  useEffect(() => { setForm((p) => ({ ...p, galponId: "", loteId: "" })); }, [form.granjaId]);
+  useEffect(() => { setForm((p) => ({ ...p, loteId: "" })); }, [form.galponId]);
+  useEffect(() => { setPagina(1); }, [filtroLote]);
+
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm({ ...form, [name]: ["granjaId", "galponId", "loteId", "tipo", "fecha", "loteDestinoId", "motivo"].includes(name) ? value : parseInt(value) || 0 });
+  };
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setError(""); setExito("");
+    if (!form.loteId) return setError("Selecciona un lote.");
+    if (!form.cantidad || parseInt(form.cantidad) <= 0) return setError("Cantidad inválida.");
+    try {
+      await registrar({ variables: { loteId: form.loteId, tipo: form.tipo, cantidad: parseInt(form.cantidad), fecha: form.fecha, motivo: form.motivo, loteDestinoId: form.loteDestinoId || null } });
+      setExito("Movimiento registrado.");
+      setForm({ ...FORM_MOVIMIENTO_VACIO, fecha: getHoy(), granjaId: form.granjaId, galponId: form.galponId, loteId: form.loteId });
+      refetch(); setTimeout(() => setExito(""), 4000);
+    } catch (err) { setError(err.message); }
+  };
+
+  const totalPaginas = Math.ceil(movimientos.length / REGISTROS_POR_PAGINA);
+  const inicio = (pagina - 1) * REGISTROS_POR_PAGINA;
+  const paginadas = movimientos.slice(inicio, inicio + REGISTROS_POR_PAGINA);
+
+  // ✅ FIX: agregado "faena"
+  const TIPO_LABEL = {
+    ingreso: "Ingreso",
+    muerte: "Muerte",
+    venta: "Venta",
+    faena: "Faena",
+    traslado_salida: "Traslado (sale)",
+    traslado_entrada: "Traslado (entra)",
+    descarte: "Descarte",
+    ajuste_positivo: "Ajuste (+)",
+    ajuste_negativo: "Ajuste (-)",
+  };
+  const TIPO_COLOR = {
+    ingreso: "text-green-600",
+    muerte: "text-red-600",
+    venta: "text-blue-600",
+    faena: "text-purple-600",
+    traslado_salida: "text-amber-600",
+    traslado_entrada: "text-amber-600",
+    descarte: "text-gray-600",
+    ajuste_positivo: "text-purple-600",
+    ajuste_negativo: "text-purple-600",
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {puedeRegistrar && (
+        <div className="card lg:col-span-1 h-fit bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <h2 className="text-lg font-black text-gray-800 mb-4 flex items-center gap-2"><Skull className="w-5 h-5 text-red-500" /> Registrar Movimiento</h2>
+          <form onSubmit={onSubmit} className="space-y-4">
+            {esSuperadmin && (
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Granja</label><select name="granjaId" className="input-field" value={form.granjaId} onChange={onChange} required><option value="">Selecciona granja</option>{granjas.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}</select></div>
+            )}
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Galpón</label><select name="galponId" className="input-field" value={form.galponId} onChange={onChange} disabled={!form.granjaId} required><option value="">Selecciona galpón</option>{galpones.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}</select></div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Lote</label><select name="loteId" className="input-field" value={form.loteId} onChange={onChange} disabled={!form.galponId} required><option value="">Selecciona lote</option>{lotes.map((l) => <option key={l.id} value={l.id}>{l.codigo}</option>)}</select></div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Tipo</label>
+              <select name="tipo" className="input-field" value={form.tipo} onChange={onChange}>
+                <option value="muerte">Muerte</option>
+                <option value="traslado_salida">Traslado (sale)</option>
+                <option value="descarte">Descarte</option>
+                <option value="ajuste_positivo">Ajuste (+)</option>
+                <option value="ajuste_negativo">Ajuste (-)</option>
+              </select>
+            </div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Cantidad</label><input type="number" name="cantidad" className="input-field" value={form.cantidad} onChange={onChange} min="1" required /></div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Fecha</label><input type="date" name="fecha" className="input-field" value={form.fecha} onChange={onChange} required /></div>
+            {form.tipo === "traslado_salida" && (
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Lote Destino</label><select name="loteDestinoId" className="input-field" value={form.loteDestinoId} onChange={onChange}><option value="">Selecciona destino</option>{lotes.filter(l => l.id !== form.loteId).map((l) => <option key={l.id} value={l.id}>{l.codigo}</option>)}</select></div>
+            )}
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Motivo</label><input type="text" name="motivo" className="input-field" value={form.motivo} onChange={onChange} placeholder="Opcional..." /></div>
+            {error && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200">{error}</div>}
+            {exito && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg border border-green-200 font-bold">{exito}</div>}
+            <button type="submit" disabled={guardando} className="btn-primary w-full py-3">{guardando ? "Guardando..." : "Registrar"}</button>
+          </form>
+        </div>
+      )}
+
+      <div className={puedeRegistrar ? "lg:col-span-2" : "lg:col-span-3"}>
+        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <div className="flex justify-between items-center mb-4">
+            <h2 className="text-lg font-black text-gray-800 flex items-center gap-2"><ArrowRightLeft className="w-5 h-5 text-gray-400" /> Historial de Movimientos</h2>
+            <p className="text-sm text-gray-500">{movimientos.length} registros</p>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-gray-200">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider font-bold">
+                <tr>
+                  <th className="p-3 text-left">Fecha</th>
+                  <th className="p-3 text-left">Lote / Galpón</th>
+                  <th className="p-3 text-left">Tipo</th>
+                  <th className="p-3 text-right">Cantidad</th>
+                  <th className="p-3 text-left">Motivo</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {loading ? <tr><td colSpan={5} className="p-6 text-center text-gray-400">Cargando...</td></tr>
+                : paginadas.length === 0 ? <tr><td colSpan={5} className="p-6 text-center text-gray-400">Selecciona un lote para ver movimientos.</td></tr>
+                : paginadas.map((m) => (
+                  <tr key={m.id} className="hover:bg-gray-50">
+                    <td className="p-3 font-bold text-gray-800">{new Date(m.fecha).toLocaleDateString("es-BO")}</td>
+                    <td className="p-3">
+                      <p className="font-bold text-gray-700">{m.loteCodigo || m.loteId}</p>
+                      <p className="text-xs text-gray-400">Galpón: {m.galponCodigo || m.galponId}</p>
+                    </td>
+                    <td className={`p-3 font-bold ${TIPO_COLOR[m.tipo] || "text-gray-700"}`}>{TIPO_LABEL[m.tipo] || m.tipo}</td>
+                    <td className="p-3 text-right font-black">{m.cantidad}</td>
+                    <td className="p-3 text-gray-500 text-xs">{m.motivo || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {totalPaginas > 1 && (
+            <div className="flex justify-between items-center mt-4 pt-4 border-t border-gray-100">
+              <p className="text-xs text-gray-500">Página {pagina} de {totalPaginas}</p>
+              <div className="flex gap-1">
+                <button onClick={() => setPagina(pagina - 1)} disabled={pagina === 1} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button>
+                <button onClick={() => setPagina(pagina + 1)} disabled={pagina === totalPaginas} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// TAB 3: CONSUMO DE ALIMENTO
+// ============================================================
+function TabConsumo({ filtroGranja, filtroLote, esSuperadmin, puedeAlmacen, usuario }) {
+  const [form, setForm] = useState(FORM_CONSUMO_VACIO);
+  const [error, setError] = useState("");
+  const [exito, setExito] = useState("");
+  const [pagina, setPagina] = useState(1);
+
+  const { data: dataGranjas } = useQuery(GRANJAS_QUERY, { skip: !esSuperadmin });
+  const granjas = dataGranjas?.granjas ?? [];
+  const { data: dataGalpones } = useQuery(GALPONES_QUERY, { variables: { granjaId: form.granjaId }, skip: !form.granjaId, fetchPolicy: "network-only" });
+  const galpones = dataGalpones?.galpones ?? [];
+  const { data: dataLotes } = useQuery(LOTES_POR_GALPON_QUERY, { variables: { galponId: form.galponId }, skip: !form.galponId, fetchPolicy: "network-only" });
+  const lotes = dataLotes?.lotesGalpon ?? [];
+
+  const { data: dataInsumos } = useQuery(INSUMOS_ALIMENTO_QUERY, { fetchPolicy: "network-only" });
+  const insumos = dataInsumos?.insumos ?? [];
+
+  const { data: dataConsumos, loading, refetch } = useQuery(CONSUMOS_QUERY, { fetchPolicy: "network-only" });
+  const consumos = (dataConsumos?.consumosGranja ?? []).filter(c => 
+    (!filtroGranja || c.granjaId === filtroGranja) && 
+    (!filtroLote || c.loteId === filtroLote)
+  );
+
+  const [registrar, { loading: guardando }] = useMutation(REGISTRAR_CONSUMO);
+  const [eliminar] = useMutation(ELIMINAR_CONSUMO);
+
+  // ✅ FIX: auto-asignar granjaId para no-superadmin
+  useEffect(() => {
+    if (!esSuperadmin && usuario?.granjaId && !form.granjaId) {
+      setForm((p) => ({ ...p, granjaId: usuario.granjaId }));
+    }
+  }, [esSuperadmin, usuario]);
+
+  useEffect(() => { setForm((p) => ({ ...p, galponId: "", loteId: "" })); }, [form.granjaId]);
+  useEffect(() => { setForm((p) => ({ ...p, loteId: "" })); }, [form.galponId]);
+  useEffect(() => { setPagina(1); }, [filtroLote, filtroGranja]);
+
+  const onChange = (e) => {
+    const { name, value } = e.target;
+    setForm({ ...form, [name]: ["granjaId", "galponId", "loteId", "insumoId", "fecha", "observaciones"].includes(name) ? value : value });
+  };
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setError(""); setExito("");
+    if (!form.loteId || !form.insumoId) return setError("Selecciona lote e insumo.");
+    if (!form.cantidad || parseFloat(form.cantidad) <= 0) return setError("Cantidad inválida.");
+    try {
+      await registrar({ variables: { loteId: form.loteId, insumoId: form.insumoId, fecha: form.fecha, cantidad: parseFloat(form.cantidad), observaciones: form.observaciones } });
+      setExito("Consumo registrado. Stock descontado.");
+      setForm({ ...FORM_CONSUMO_VACIO, fecha: getHoy(), granjaId: form.granjaId, galponId: form.galponId, loteId: form.loteId });
+      refetch(); setTimeout(() => setExito(""), 4000);
+    } catch (err) { setError(err.message); }
+  };
+
+  const onEliminar = async (id) => {
+    if (!window.confirm("¿Eliminar? El stock será devuelto.")) return;
+    try { await eliminar({ variables: { id } }); refetch(); } catch (err) { alert(err.message); }
+  };
+
+  const totalPaginas = Math.ceil(consumos.length / REGISTROS_POR_PAGINA);
+  const inicio = (pagina - 1) * REGISTROS_POR_PAGINA;
+  const paginadas = consumos.slice(inicio, inicio + REGISTROS_POR_PAGINA);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {puedeAlmacen && (
+        <div className="card lg:col-span-1 h-fit bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <h2 className="text-lg font-black text-gray-800 mb-4 flex items-center gap-2"><Utensils className="w-5 h-5 text-brand-500" /> Registrar Consumo</h2>
+          <form onSubmit={onSubmit} className="space-y-4">
+            {esSuperadmin && (
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Granja</label><select name="granjaId" className="input-field" value={form.granjaId} onChange={onChange} required><option value="">Selecciona granja</option>{granjas.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}</select></div>
+            )}
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Galpón</label><select name="galponId" className="input-field" value={form.galponId} onChange={onChange} disabled={!form.granjaId} required><option value="">Selecciona galpón</option>{galpones.map((g) => <option key={g.id} value={g.id}>{g.codigo}</option>)}</select></div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Lote</label><select name="loteId" className="input-field" value={form.loteId} onChange={onChange} disabled={!form.galponId} required><option value="">Selecciona lote</option>{lotes.map((l) => <option key={l.id} value={l.id}>{l.codigo}</option>)}</select></div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Alimento</label><select name="insumoId" className="input-field" value={form.insumoId} onChange={onChange} required><option value="">Selecciona alimento</option>{insumos.map((i) => <option key={i.id} value={i.id}>{i.nombre} (Stock: {i.stock})</option>)}</select></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Cantidad (kg)</label><input type="number" step="0.01" name="cantidad" className="input-field" value={form.cantidad} onChange={onChange} required min="0.01" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Fecha</label><input type="date" name="fecha" className="input-field" value={form.fecha} onChange={onChange} required /></div>
+            </div>
+            <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Observaciones</label><input type="text" name="observaciones" className="input-field" value={form.observaciones} onChange={onChange} placeholder="Opcional..." /></div>
+            {error && <div className="bg-red-50 text-red-700 text-sm p-3 rounded-lg border border-red-200">{error}</div>}
+            {exito && <div className="bg-green-50 text-green-700 text-sm p-3 rounded-lg border border-green-200 font-bold">{exito}</div>}
+            <button type="submit" disabled={guardando} className="btn-primary w-full py-3">{guardando ? "Guardando..." : "Registrar y descontar"}</button>
+          </form>
+        </div>
+      )}
+
+      <div className={puedeAlmacen ? "lg:col-span-2" : "lg:col-span-3"}>
+        <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+          <div className="flex justify-between items-center mb-4">
+            <h2 className="text-lg font-black text-gray-800 flex items-center gap-2"><TrendingDown className="w-5 h-5 text-gray-400" /> Historial de Consumo</h2>
+            <p className="text-sm text-gray-500">{consumos.length} registros</p>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-gray-200">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 text-gray-500 text-xs uppercase tracking-wider font-bold">
+                <tr>
+                  <th className="p-3 text-left">Fecha</th>
+                  <th className="p-3 text-left">Lote / Galpón</th>
+                  <th className="p-3 text-left">Alimento</th>
+                  <th className="p-3 text-right">Cantidad</th>
+                  <th className="p-3 text-center">Acción</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {loading ? <tr><td colSpan={5} className="p-6 text-center text-gray-400">Cargando...</td></tr>
+                : paginadas.length === 0 ? <tr><td colSpan={5} className="p-6 text-center text-gray-400">Sin consumos registrados.</td></tr>
+                : paginadas.map((c) => (
+                  <tr key={c.id} className="hover:bg-gray-50">
+                    <td className="p-3 font-bold text-gray-800">{new Date(c.fecha).toLocaleDateString("es-BO")}</td>
+                    <td className="p-3">
+                      <p className="font-bold text-gray-700">{c.loteCodigo || c.loteId}</p>
+                      <p className="text-xs text-gray-400">Galpón: {c.galponCodigo || "N/A"}</p>
+                    </td>
+                    <td className="p-3 text-gray-600">{c.insumo?.nombre || c.insumoId}</td>
+                    <td className="p-3 text-right font-black text-brand-700">{Number(c.cantidad).toLocaleString()} kg</td>
+                    <td className="p-3 text-center">
+                      {puedeAlmacen && <button onClick={() => onEliminar(c.id)} className="text-red-500 hover:text-red-700 p-1"><Trash2 className="w-4 h-4" /></button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {totalPaginas > 1 && (
+            <div className="flex justify-between items-center mt-4 pt-4 border-t border-gray-100">
+              <p className="text-xs text-gray-500">Página {pagina} de {totalPaginas}</p>
+              <div className="flex gap-1">
+                <button onClick={() => setPagina(pagina - 1)} disabled={pagina === 1} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronLeft className="w-4 h-4" /></button>
+                <button onClick={() => setPagina(pagina + 1)} disabled={pagina === totalPaginas} className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-50"><ChevronRight className="w-4 h-4" /></button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

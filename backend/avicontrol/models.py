@@ -230,7 +230,10 @@ class Galpon(models.Model):
                 tipo__in=["ingreso", "traslado_entrada", "ajuste_positivo"]
             ).aggregate(s=Sum("cantidad"))["s"] or 0
             salidas = lote.movimientos_aves.filter(
-                tipo__in=["muerte", "venta", "traslado_salida", "descarte", "ajuste_negativo"]
+                tipo__in=[
+                    "muerte", "venta", "faena",      # ← ✅ AGREGAR "faena"
+                    "traslado_salida", "descarte", "ajuste_negativo"
+                ]
             ).aggregate(s=Sum("cantidad"))["s"] or 0
             total += ingresos - salidas
         return total
@@ -287,7 +290,10 @@ class Lote(models.Model):
             tipo__in=["ingreso", "traslado_entrada", "ajuste_positivo"]
         ).aggregate(total=Sum("cantidad"))["total"] or 0
         salidas = self.movimientos_aves.filter(
-            tipo__in=["muerte", "venta", "traslado_salida", "descarte", "ajuste_negativo"]
+            tipo__in=[
+                "muerte", "venta", "faena",          # ← ✅ AGREGAR "faena"
+                "traslado_salida", "descarte", "ajuste_negativo"
+            ]
         ).aggregate(total=Sum("cantidad"))["total"] or 0
         return ingresos - salidas
 
@@ -311,8 +317,6 @@ class Lote(models.Model):
             return None
         delta = timezone.now().date() - self.fecha_nacimiento
         return int(delta.days / 7)
-
-
 # ============================================================
 # 5.1 MOVIMIENTO DE AVES
 # ============================================================
@@ -321,6 +325,7 @@ class MovimientoAve(models.Model):
         ("ingreso", "Ingreso inicial"),
         ("muerte", "Muerte"),
         ("venta", "Venta"),
+        ("faena", "Faena"),                       # ← ✅ NUEVO
         ("traslado_salida", "Traslado (sale)"),
         ("traslado_entrada", "Traslado (entra)"),
         ("descarte", "Descarte"),
@@ -349,7 +354,6 @@ class MovimientoAve(models.Model):
 
     def __str__(self):
         return f"{self.get_tipo_display()} - {self.cantidad} aves - {self.lote.codigo}"
-
 
 # ============================================================
 # 6. PRODUCCIÓN DIARIA
@@ -391,6 +395,7 @@ class Producto(models.Model):
         ("huevo", "Huevo"),
         ("abono", "Abono (gallinaza)"),
         ("ave", "Ave"),
+        ("carne", "Carne (canal)"),
         ("otro", "Otro"),
     ]
     PRESENTACIONES = [
@@ -914,11 +919,24 @@ from .gallinaza_models import (  # noqa: E402,F401
 from avicontrol.modulos import MODULOS_DEFAULT, normalizar_modulos
 
 
+# avicontrol/models.py
+
 class ConfiguracionGranja(models.Model):
     granja = models.OneToOneField(
         Granja, on_delete=models.CASCADE, related_name="configuracion_modulos"
     )
     modulos_activos = models.JSONField(default=list)
+
+    # 🔌 Hardware / integraciones
+    ambiente_api_key = models.CharField(
+        max_length=64, blank=True, null=True,
+        help_text="API key para que los sensores físicos envíen datos de ambiente."
+    )
+    ambiente_habilitado_en = models.DateTimeField(
+        null=True, blank=True,
+        help_text="Cuándo se activó el módulo Ambiente por última vez."
+    )
+
     actualizado_en = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -933,23 +951,15 @@ class ConfiguracionGranja(models.Model):
         return codigo in (self.modulos_activos or [])
 
     def save(self, *args, **kwargs):
+        from avicontrol.modulos import normalizar_modulos
         self.modulos_activos = normalizar_modulos(self.modulos_activos)
+        # Si se acaba de activar 'ambiente' y no hay API key, generar una
+        if self.tiene_modulo("ambiente") and not self.ambiente_api_key:
+            import secrets
+            self.ambiente_api_key = secrets.token_urlsafe(32)
+            from django.utils import timezone
+            self.ambiente_habilitado_en = timezone.now()
         super().save(*args, **kwargs)
-
-
-# Señal: crear configuración automáticamente al crear granja
-from django.db.models.signals import post_save
-from django.dispatch import receiver
-
-@receiver(post_save, sender=Granja)
-def _crear_configuracion_granja(sender, instance, created, **kwargs):
-    if created:
-        ConfiguracionGranja.objects.get_or_create(
-            granja=instance,
-            defaults={"modulos_activos": list(MODULOS_DEFAULT)},
-        )
-
-
 # ============================================================
 # MÓDULO SANIDAD + BIOSEGURIDAD
 # ============================================================
@@ -978,7 +988,17 @@ class PlanSanitario(models.Model):
     lote = models.ForeignKey(
         Lote, on_delete=models.CASCADE, related_name="planes_sanitarios"
     )
-    vacuna = models.ForeignKey(Vacuna, on_delete=models.PROTECT)
+    insumo = models.ForeignKey(
+        Insumo, on_delete=models.PROTECT,
+        limit_choices_to={"tipo": "vacuna"},
+        related_name="planes_sanitarios",
+        null=True, blank=True,  # temporal para migración
+    )
+    vacuna = models.ForeignKey(  # legacy, se puede eliminar después
+        Vacuna, on_delete=models.PROTECT,
+        null=True, blank=True,
+        related_name="planes_legacy",
+    )
     fecha_programada = models.DateField()
     dosis = models.CharField(max_length=50, blank=True)
     aplicada = models.BooleanField(default=False)
@@ -996,8 +1016,8 @@ class PlanSanitario(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.lote.codigo} - {self.vacuna.nombre} ({self.fecha_programada})"
-
+        nombre = self.insumo.nombre if self.insumo else (self.vacuna.nombre if self.vacuna else "Sin vacuna")
+        return f"{self.lote.codigo} - {nombre} ({self.fecha_programada})"
 
 class Tratamiento(models.Model):
     lote = models.ForeignKey(
@@ -1005,6 +1025,10 @@ class Tratamiento(models.Model):
     )
     medicamento = models.ForeignKey(Insumo, on_delete=models.PROTECT)
     dosis = models.CharField(max_length=50)
+    cantidad_usada = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0,
+        help_text="Cantidad de medicamento usada (en la unidad del insumo)"
+    )
     fecha_inicio = models.DateField()
     fecha_fin = models.DateField(null=True, blank=True)
     periodo_retiro_dias = models.PositiveIntegerField(default=0)
@@ -1062,7 +1086,6 @@ class ControlRoedores(models.Model):
 
     def __str__(self):
         return f"{self.granja.codigo} - {self.ubicacion} ({self.fecha})"
-
 
 # ============================================================
 # MÓDULO AVES + TRAZABILIDAD
@@ -1276,13 +1299,20 @@ class Notificacion(models.Model):
 # ============================================================
 # MÓDULO BIOSEGURIDAD Y AMBIENTE — FASE 8
 # ============================================================
+# avicontrol/models.py
+
 class RegistroAmbiente(models.Model):
     galpon = models.ForeignKey(
         Galpon, on_delete=models.CASCADE, related_name="registros_ambiente"
     )
     fecha = models.DateField()
-    temperatura_c = models.DecimalField(max_digits=5, decimal_places=2)
-    humedad_pct = models.DecimalField(max_digits=5, decimal_places=2)
+    # 🔧 Opcionales: al menos uno de los tres debe venir (validado en la mutation)
+    temperatura_c = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
+    humedad_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True
+    )
     consumo_agua_l = models.DecimalField(
         max_digits=10, decimal_places=2, null=True, blank=True
     )
@@ -1296,11 +1326,25 @@ class RegistroAmbiente(models.Model):
         ordering = ["-fecha"]
 
     def __str__(self):
-        return f"{self.galpon.codigo} - {self.fecha} ({self.temperatura_c}°C)"
-
+        partes = []
+        if self.temperatura_c is not None:
+            partes.append(f"{self.temperatura_c}°C")
+        if self.humedad_pct is not None:
+            partes.append(f"{self.humedad_pct}%")
+        if self.consumo_agua_l is not None:
+            partes.append(f"{self.consumo_agua_l}L")
+        resumen = " / ".join(partes) if partes else "sin datos"
+        return f"{self.galpon.codigo} - {self.fecha} ({resumen})"
 # ============================================================
 # MÓDULO FAENADO (FASE 9.3)
 # ============================================================
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models import Q, F
+from decimal import Decimal
+
+
 class RegistroFaena(models.Model):
     TIPOS = [
         ("parcial", "Faena parcial"),
@@ -1329,8 +1373,11 @@ class RegistroFaena(models.Model):
     rendimiento_pct = models.DecimalField(
         max_digits=5, decimal_places=2, default=0, editable=False
     )
-    responsable = models.CharField(max_length=120, blank=True)
+
+   
+    responsable = models.CharField(max_length=120, blank=False)
     observaciones = models.TextField(blank=True)
+
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -1342,6 +1389,62 @@ class RegistroFaena(models.Model):
             models.Index(fields=["granja", "-fecha"], name="idx_faena_granja_fecha"),
             models.Index(fields=["lote", "-fecha"], name="idx_faena_lote_fecha"),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(peso_canal_kg__lte=F("peso_vivo_kg")),
+                name="faena_peso_canal_lte_vivo",
+            ),
+            models.CheckConstraint(
+                condition=Q(cantidad_aves__gt=0),
+                name="faena_cantidad_aves_positiva",
+            ),
+            models.CheckConstraint(
+                condition=Q(peso_vivo_kg__gt=0),
+                name="faena_peso_vivo_positivo",
+            ),
+            models.CheckConstraint(
+                condition=Q(peso_canal_kg__gt=0),
+                name="faena_peso_canal_positivo",
+            ),
+]
+
+    def clean(self):
+        """Validación a nivel modelo (se ejecuta en full_clean())."""
+        super().clean()
+
+        # Responsable obligatorio
+        if not (self.responsable or "").strip():
+            raise ValidationError({
+                "responsable": "El responsable de la faena es obligatorio."
+            })
+
+        # Cantidad positiva
+        if self.cantidad_aves is not None and self.cantidad_aves <= 0:
+            raise ValidationError({
+                "cantidad_aves": "La cantidad de aves debe ser mayor a 0."
+            })
+
+        # Pesos positivos
+        if self.peso_vivo_kg is not None and self.peso_vivo_kg <= 0:
+            raise ValidationError({
+                "peso_vivo_kg": "El peso vivo debe ser mayor a 0."
+            })
+        if self.peso_canal_kg is not None and self.peso_canal_kg <= 0:
+            raise ValidationError({
+                "peso_canal_kg": "El peso canal debe ser mayor a 0."
+            })
+
+        # Rendimiento ≤ 100%
+        if (
+            self.peso_vivo_kg and self.peso_canal_kg
+            and self.peso_canal_kg > self.peso_vivo_kg
+        ):
+            raise ValidationError({
+                "peso_canal_kg": (
+                    "El peso canal no puede ser mayor al peso vivo "
+                    "(el rendimiento no puede superar el 100%)."
+                )
+            })
 
     def save(self, *args, **kwargs):
         # Calcular rendimiento automáticamente
@@ -1353,8 +1456,7 @@ class RegistroFaena(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.lote.codigo} - {self.fecha} ({self.cantidad_aves} aves)"    
-
+        return f"{self.lote.codigo} - {self.fecha} ({self.cantidad_aves} aves)"
 # ============================================================
 # MÓDULO FABRICACIÓN DE ALIMENTO (FASE 9.4)
 # ============================================================

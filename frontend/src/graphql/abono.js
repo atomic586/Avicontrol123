@@ -1,10 +1,14 @@
 import { gql } from "@apollo/client";
 
+// ============================================================
+// GENERACIONES DE ABONO (Recolección)
+// ============================================================
 export const ABONO_QUERY = gql`
-  query GeneracionesAbono($estado: String) {
-    generacionesAbono(estado: $estado) {
+  query GeneracionesAbono($estado: String, $granjaId: ID, $galponId: ID) {
+    generacionesAbono(estado: $estado, granjaId: $granjaId, galponId: $galponId) {
       id
       galponId
+      granjaId
       fecha
       cantidadKg
       estado
@@ -23,6 +27,7 @@ export const REGISTRAR_ABONO = gql`
     $loteId: ID
     $responsable: String
     $observaciones: String
+    $productoId: ID      # <--- AGREGAR ESTA LÍNEA
   ) {
     registrarGeneracionAbono(
       galponId: $galponId
@@ -32,6 +37,7 @@ export const REGISTRAR_ABONO = gql`
       loteId: $loteId
       responsable: $responsable
       observaciones: $observaciones
+      productoId: $productoId  # <--- AGREGAR ESTA LÍNEA
     ) {
       id
       estado
@@ -222,14 +228,24 @@ export const MOVIMIENTOS_GALLINAZA_QUERY = gql`
 `;
 
 // ============================================================
-// GALPONES (para el formulario de entrada)
+// GALPONES Y GRANJAS
 // ============================================================
 export const GALPONES_QUERY = gql`
-  query GalponesParaAbono {
-    galpones {
+  query GalponesParaAbono($granjaId: ID) {
+    galpones(granjaId: $granjaId) {
       id
       codigo
       granjaId
+    }
+  }
+`;
+
+export const GRANJAS_QUERY = gql`
+  query GranjasParaAbono {
+    granjas {
+      id
+      nombre
+      codigo
     }
   }
 `;

@@ -117,7 +117,7 @@ class ModuloDisponibleType:
     descripcion: str
     obligatorio: bool
     activo_por_defecto: bool
-
+    padre: Optional[str] = None          # 🔧 añadido (o quítalo del resolver si no lo quieres)
 
 @strawberry_django.type(Granja)
 class GranjaType:
@@ -153,7 +153,19 @@ class ConfiguracionGranjaType:
     id: strawberry.ID
     granja: GranjaType
     modulos_activos: List[str]
-    actualizado_en: str
+    actualizado_en: datetime
+    ambiente_habilitado_en: Optional[datetime]
+
+    @strawberry.field
+    def tiene_ambiente(self) -> bool:
+        return "ambiente" in (self.modulos_activos or [])
+
+    @strawberry.field
+    def api_key_ambiente(self) -> Optional[str]:        # 🔧 renombrado: NO choca con el campo
+        """Solo se expone si el módulo Ambiente está activo."""
+        if "ambiente" not in (self.modulos_activos or []):
+            return None
+        return self.ambiente_api_key                    # ✅ accede al campo del modelo
 
     @strawberry.field
     def modulos(self) -> List[ModuloDisponibleType]:
@@ -165,10 +177,10 @@ class ConfiguracionGranjaType:
                 descripcion=data["descripcion"],
                 obligatorio=data["obligatorio"],
                 activo_por_defecto=codigo in activos,
+                padre=data.get("padre"),
             )
             for codigo, data in MODULOS_DISPONIBLES.items()
         ]
-
 
 # ============================================================
 # CLIENTE
@@ -258,6 +270,15 @@ class MovimientoAveType:
     lote_destino_id: Optional[strawberry.ID]
     creado_en: str
 
+    # --- CAMPOS CALCULADOS ---
+    @strawberry.field
+    def lote_codigo(self) -> str:
+        return self.lote.codigo if self.lote else ""
+
+    @strawberry.field
+    def galpon_codigo(self) -> str:
+        return self.galpon.codigo if self.galpon else ""
+
 
 # ============================================================
 # PRODUCCIÓN
@@ -273,9 +294,21 @@ class ProduccionType:
     huevos_tercera: int
     huevos_descartados: int
     total: int
-# ============================================================
-# PRODUCTO / INSUMO
-# ============================================================
+
+    # --- CAMPOS CALCULADOS (Para mostrar nombres en el frontend) ---
+    @strawberry.field
+    def lote_codigo(self) -> str:
+        return self.lote.codigo if self.lote else ""
+
+    @strawberry.field
+    def granja_codigo(self) -> str:
+        return self.granja.codigo if self.granja else ""
+
+    @strawberry.field
+    def galpon_codigo(self) -> str:
+        return self.lote.galpon.codigo if self.lote and self.lote.galpon else ""
+
+
 # ============================================================
 # PRODUCTOS / INSUMOS
 # ============================================================
@@ -339,7 +372,6 @@ class InsumoType:
     @strawberry.field
     def stock_bajo(self) -> bool:
         return self.stock_bajo
-
 # ============================================================
 # PEDIDO / DETALLE / VENTA
 # ============================================================
@@ -548,6 +580,15 @@ class ConsumoInsumoType:
     cantidad: Decimal
     observaciones: str
 
+    # --- CAMPOS CALCULADOS ---
+    @strawberry.field
+    def lote_codigo(self) -> str:
+        return self.lote.codigo if self.lote else ""
+
+    @strawberry.field
+    def galpon_codigo(self) -> str:
+        return self.lote.galpon.codigo if self.lote and self.lote.galpon else ""
+
 
 @strawberry_django.type(MedicamentoEnAlimento)
 class MedicamentoEnAlimentoType:
@@ -590,24 +631,25 @@ class ProductoGallinazaType:
     precio_tonelada: Decimal
     stock_minimo_kg: Decimal
     activo: bool
+    stock_actual_kg: Decimal  # <--- CAMPO DIRECTO DEL MODELO (elimina el @strawberry.field)
 
     @strawberry.field
     def stock_actual_kg(self) -> Decimal:
-        """
-        Stock actual calculado desde movimientos.
-        Si cantidad_kg es signed (ventas negativas), suma directa.
-        Si no, aplica signo según tipo.
-        """
-        from django.db.models import Sum
-        from avicontrol.gallinaza_models import MovimientoGallinaza
-
-        # Suma directa (asume cantidad_kg signed: positivo=entrada, negativo=venta)
-        total = (
-            MovimientoGallinaza.objects
-            .filter(producto_id=self.pk)
-            .aggregate(t=Sum("cantidad_kg"))["t"]
-        )
-        return total or Decimal("0")
+        from django.db.models import Sum, Q
+        
+        # Sumamos entradas (siempre positivas) y restamos salidas (siempre positivas)
+        entradas = MovimientoGallinaza.objects.filter(
+            producto_id=self.pk, tipo="entrada"
+        ).aggregate(t=Sum("cantidad_kg"))["t"] or Decimal("0")
+        
+        salidas = MovimientoGallinaza.objects.filter(
+            producto_id=self.pk, tipo="salida"
+        ).aggregate(t=Sum("cantidad_kg"))["t"] or Decimal("0")
+        
+        # Si por alguna razón las salidas se guardaron en negativo, las convertimos a positivo
+        salidas = abs(salidas)
+        
+        return entradas - salidas
 
 
 @strawberry_django.type(EntradaGallinaza)
@@ -711,7 +753,8 @@ class VacunaType:
 class PlanSanitarioType:
     id: strawberry.ID
     lote_id: strawberry.ID
-    vacuna: VacunaType
+    insumo: Optional[InsumoType]        
+    vacuna: Optional[VacunaType]        
     fecha_programada: date
     dosis: str
     aplicada: bool
@@ -726,6 +769,7 @@ class TratamientoType:
     lote_id: strawberry.ID
     medicamento: InsumoType
     dosis: str
+    cantidad_usada: Decimal          
     fecha_inicio: date
     fecha_fin: Optional[date]
     periodo_retiro_dias: int
@@ -807,11 +851,20 @@ class VentaAveType:
     total: Decimal
     observaciones: str
 
+from datetime import date, datetime
+from typing import Optional
+from decimal import Decimal
+
+import strawberry
+import strawberry_django
+
+
 @strawberry_django.type(RegistroFaena)
 class RegistroFaenaType:
     id: strawberry.ID
     granja_id: strawberry.ID
     lote_id: strawberry.ID
+    lote: LoteType                          # ✅ exponer la relación
     fecha: date
     tipo: str
     cantidad_aves: int
@@ -819,9 +872,8 @@ class RegistroFaenaType:
     peso_canal_kg: Decimal
     rendimiento_pct: Decimal
     responsable: str
-    observaciones: str
-    creado_en: str
-
+    observaciones: Optional[str]            # ✅ opcional
+    creado_en: datetime                     # ✅ datetime, no str
 @strawberry_django.type(CostoLote)
 class CostoLoteType:
     id: strawberry.ID
@@ -883,16 +935,17 @@ class NotificacionType:
 # ============================================================
 # BIOSEGURIDAD Y AMBIENTE (FASE 8)
 # ============================================================
+# avicontrol/types.py
+
 @strawberry_django.type(RegistroAmbiente)
 class RegistroAmbienteType:
     id: strawberry.ID
     galpon_id: strawberry.ID
     fecha: date
-    temperatura_c: Decimal
-    humedad_pct: Decimal
-    consumo_agua_l: Optional[Decimal]
+    temperatura_c: Optional[Decimal]     
+    humedad_pct: Optional[Decimal]       
+    consumo_agua_l: Optional[Decimal]    
     observaciones: str
-
 
 # ============================================================
 # TIPOS: FABRICACIÓN DE ALIMENTO
