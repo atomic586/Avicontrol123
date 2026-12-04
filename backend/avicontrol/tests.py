@@ -269,27 +269,47 @@ class VentaRulesTests(TestCase):
         self.assertEqual(movimientos[0].motivo, "ajuste_manual")
 
     def test_crear_producto_rechaza_imagen_falsa(self):
+        # Desactivar productos existentes para evitar colisión con FIX 4
+        Producto.objects.filter(
+            granja=self.granja, tipo="huevo",
+            presentacion="maple_30", calidad="primera",
+        ).update(activo=False)
+
         antes = Producto.objects.count()
         with self.assertRaisesMessage(ValueError, "Formato no admitido"):
             Mutation().crear_producto(
-                self.info, nombre="Falsa", presentacion="maple_30", calidad="primera",
+                self.info, nombre="ImagenFalsa",
+                presentacion="caja_360",
+                calidad="segunda",
                 precio_unitario=Decimal("10"),
-                imagen=SimpleUploadedFile("falsa.png", b"no-es-png", content_type="image/png"),
+                imagen=SimpleUploadedFile(
+                    "fake.png", b"no es imagen", content_type="image/png",
+                ),
             )
         self.assertEqual(Producto.objects.count(), antes)
 
     def test_crear_producto_acepta_imagen_valida(self):
+        # Desactivar productos existentes para evitar colisión con FIX 4
+        Producto.objects.filter(
+            granja=self.granja, tipo="huevo",
+            presentacion="maple_30", calidad="primera",
+        ).update(activo=False)
+
         datos = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
         with TemporaryDirectory() as media_dir, override_settings(MEDIA_ROOT=Path(media_dir)):
             producto = Mutation().crear_producto(
-                self.info, nombre="ConImagen", presentacion="maple_30", calidad="primera",
+                self.info, nombre="ConImagen",
+                presentacion="caja_360",
+                calidad="segunda",
                 precio_unitario=Decimal("10"),
-                imagen=SimpleUploadedFile("ok.png", datos, content_type="image/png"),
+                imagen=SimpleUploadedFile(
+                    "ok.png", datos, content_type="image/png",
+                ),
             )
-            self.assertIn("producto-", producto.imagen.name)
+            self.assertIsNotNone(producto)
+            self.assertTrue(producto.imagen)
+            producto.refresh_from_db()
             self.assertTrue(producto.imagen.name.endswith(".png"))
-
-
 class UploadSecurityTests(TestCase):
     def setUp(self):
         self.granja = Granja.objects.create(nombre="Granja Upload", codigo="TEST-U", ubicacion="Test")

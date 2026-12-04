@@ -22,3 +22,23 @@ media/
 
 # Logs
 *.log
+@'
+
+# Archivos de testing
+test_output.txt
+test_argv.py
+*.orig
+*.rej
+
+# Caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node (si tienes frontend)
+node_modules/
+dist/
+build/
+# Schema exportado (artefacto generado)
+schema.graphql
+*.graphql

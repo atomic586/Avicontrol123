@@ -493,40 +493,37 @@ class ConfiguracionTiendaType:
     descripcion: str
 
     # ---- Hero (banner principal) ----
-    hero_titulo: Optional[str]
-    hero_subtitulo: Optional[str]
-    hero_cta_texto: Optional[str]
+    hero_titulo: str
+    hero_subtitulo: str
+    hero_cta_texto: str
     hero_imagen_url: Optional[str]
 
     # ---- Contacto ----
-    telefono_contacto: Optional[str]
-    whatsapp_contacto: Optional[str]
-    email_contacto: Optional[str]
-    direccion_contacto: Optional[str]
+    telefono_contacto: str
+    whatsapp_contacto: str
+    email_contacto: str
+    direccion_contacto: str
 
     # ---- Redes sociales ----
-    facebook_url: Optional[str]
-    instagram_url: Optional[str]
-    tiktok_url: Optional[str]
+    facebook_url: str
+    instagram_url: str
+    tiktok_url: str
 
     # ---- Configuración de la tienda ----
     mostrar_precios: bool
     permitir_pedidos: bool
-    color_primario: Optional[str]
-    color_secundario: Optional[str]
+    color_primario: str
+    color_secundario: str
 
     # ---- Estado ----
     activo: bool
-    actualizado_en: datetime
-
-   # ---- Campos calculados (no están en el modelo, se calculan aquí) ----
     actualizado_en: datetime
 
     # ---- Campos calculados ----
     @strawberry.field
     def hero_imagen_url_efectiva(self, info: Info) -> Optional[str]:
         """URL efectiva: imagen subida > URL externa > None (absoluta)."""
-        if hasattr(self, "hero_imagen") and self.hero_imagen:
+        if self.hero_imagen:
             try:
                 url = self.hero_imagen.url
                 if url.startswith("/"):
@@ -656,27 +653,13 @@ class ProductoGallinazaType:
     precio_bulto: Decimal
     precio_kg: Decimal
     precio_tonelada: Decimal
+    stock_actual_kg: Decimal          # ← columna real del modelo (sí está expuesta)
     stock_minimo_kg: Decimal
     activo: bool
-    stock_actual_kg: Decimal  # <--- CAMPO DIRECTO DEL MODELO (elimina el @strawberry.field)
 
     @strawberry.field
-    def stock_actual_kg(self) -> Decimal:
-        from django.db.models import Sum, Q
-        
-        # Sumamos entradas (siempre positivas) y restamos salidas (siempre positivas)
-        entradas = MovimientoGallinaza.objects.filter(
-            producto_id=self.pk, tipo="entrada"
-        ).aggregate(t=Sum("cantidad_kg"))["t"] or Decimal("0")
-        
-        salidas = MovimientoGallinaza.objects.filter(
-            producto_id=self.pk, tipo="salida"
-        ).aggregate(t=Sum("cantidad_kg"))["t"] or Decimal("0")
-        
-        # Si por alguna razón las salidas se guardaron en negativo, las convertimos a positivo
-        salidas = abs(salidas)
-        
-        return entradas - salidas
+    def stock_bajo(self) -> bool:
+        return self.stock_actual_kg < self.stock_minimo_kg
 
 
 @strawberry_django.type(EntradaGallinaza)

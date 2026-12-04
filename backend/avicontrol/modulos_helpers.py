@@ -11,11 +11,14 @@ from strawberry.types import Info
 from avicontrol.graphql.auth_jwt import usuario_desde_request
 
 
-def _config_de_granja(granja) -> Optional[object]:
+def _config_de_granja(granja):
     """Devuelve la ConfiguracionGranja de una granja, o None."""
     if not granja:
         return None
-    return getattr(granja, "configuracion_modulos", None)
+    try:
+        return granja.configuracion_modulos
+    except Exception:
+        return None
 
 
 def tiene_modulo(info: Info, codigo: str) -> bool:

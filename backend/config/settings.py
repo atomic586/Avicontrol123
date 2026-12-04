@@ -236,3 +236,16 @@ EMAIL_USE_TLS = _env_bool("EMAIL_USE_TLS", "True")
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "AVICONTROL <no-reply@avicontrol.local>")
+
+
+# ============================================
+# TESTING: usar SQLite si DJANGO_TESTING=1
+# ============================================
+if os.environ.get("DJANGO_TESTING") == "1":
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
+    print("[DEBUG settings] >>> Usando SQLite en memoria para tests <<<")

@@ -749,6 +749,8 @@ class Auditoria(models.Model):
 # ============================================================
 class ConfiguracionTienda(models.Model):
     granja = models.OneToOneField(Granja, on_delete=models.CASCADE, related_name="configuracion")
+
+    # ---- Hero (banner principal) ----
     hero_titulo = models.CharField(max_length=200, default="Huevos frescos para tu hogar. Maplez para tu negocio.")
     hero_subtitulo = models.TextField(default="Elige la calidad y la cantidad que necesitas.")
     hero_cta_texto = models.CharField(max_length=80, default="Hacer un pedido")
@@ -756,7 +758,30 @@ class ConfiguracionTienda(models.Model):
     hero_imagen = models.FileField(
         upload_to="configuracion_tienda/hero/", blank=True, null=True
     )
+
+    # ---- Info básica de la tienda ----
+    nombre_tienda = models.CharField(max_length=150, blank=True, default="")
+    descripcion = models.TextField(blank=True, default="")
+
+    # ---- Contacto ----
     telefono_contacto = models.CharField(max_length=30, blank=True, default="")
+    whatsapp_contacto = models.CharField(max_length=30, blank=True, default="")
+    email_contacto = models.EmailField(blank=True, default="")
+    direccion_contacto = models.CharField(max_length=255, blank=True, default="")
+
+    # ---- Redes sociales ----
+    facebook_url = models.URLField(blank=True, default="")
+    instagram_url = models.URLField(blank=True, default="")
+    tiktok_url = models.URLField(blank=True, default="")
+
+    # ---- Configuración de la tienda ----
+    mostrar_precios = models.BooleanField(default=True)
+    permitir_pedidos = models.BooleanField(default=True)
+    color_primario = models.CharField(max_length=20, blank=True, default="#F59E0B")
+    color_secundario = models.CharField(max_length=20, blank=True, default="#1F2937")
+
+    # ---- Estado ----
+    activo = models.BooleanField(default=True)
     actualizado_en = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -775,7 +800,6 @@ class ConfiguracionTienda(models.Model):
 
     def __str__(self):
         return f"Configuración: {self.granja.nombre}"
-
 
 # ============================================================
 # 16. PROVEEDOR
