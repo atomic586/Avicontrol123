@@ -12,7 +12,6 @@ import PortalPublico from "./pages/PortalPublico";
 import HacerPedido from "./pages/HacerPedido";
 import MisPedidos from "./pages/MisPedidos";
 import Clientes from "./pages/Clientes";
-import Insumos from "./pages/Insumos";
 import Produccion from "./pages/Produccion";
 import Ventas from "./pages/Ventas";
 import Configuracion from "./pages/Configuracion";
@@ -37,7 +36,8 @@ import POS from "./pages/POS";
 import Faenado from "./pages/Faenado";
 import Alimento from "./pages/Alimento";
 import CentroAyuda from "./pages/CentroAyuda";
-import PedidosEntregas from "./pages/PedidosEntregas"; // 👈 MÓDULO UNIFICADO
+import PedidosEntregas from "./pages/PedidosEntregas";
+import Inventario from "./pages/Inventario";  // ← "I" mayúscula // ✅ NUEVO
 import { LearningAssistant } from "./learning/LearningAssistant";
 import { ModuloGate } from "./components/ModuloGate";
 import { ThemeProvider } from "./theme/ThemeContext";
@@ -114,9 +114,16 @@ function Rutas() {
       {/* Módulo: comercialización (unificado) */}
       <Route path="/clientes" element={<RutaAdmin><Clientes /></RutaAdmin>} />
       <Route path="/productos" element={<RutaAdmin><Productos /></RutaAdmin>} />
-      <Route path="/pedidos-entregas" element={<RutaAdmin><PedidosEntregas /></RutaAdmin>} /> {/* 👈 UNIFICADO */}
+      <Route path="/pedidos-entregas" element={<RutaAdmin><PedidosEntregas /></RutaAdmin>} />
       <Route path="/ventas" element={<RutaAdmin><Ventas /></RutaAdmin>} />
-      <Route path="/insumos" element={<RutaAdmin><Insumos /></RutaAdmin>} />
+
+      {/* Módulo: inventario (unificado) */}
+      <Route path="/inventario" element={
+        <RutaAdmin><ModuloGate codigo="comercializacion"><Inventario /></ModuloGate></RutaAdmin>
+      } />
+      {/* Redirigir /insumos (ruta vieja) a /inventario */}
+      <Route path="/insumos" element={<Navigate to="/inventario" replace />} />
+
       <Route path="/proveedores" element={<RutaAdmin><Proveedores /></RutaAdmin>} />
       <Route path="/compras" element={<RutaAdmin><Compras /></RutaAdmin>} />
 

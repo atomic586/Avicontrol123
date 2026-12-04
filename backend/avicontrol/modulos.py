@@ -51,7 +51,7 @@ MODULOS_DISPONIBLES = {
         "nombre": "Bioseguridad y Ambiente",
         "descripcion": "Temperatura, humedad y consumo de agua por galpón.",
         "obligatorio": False,
-        "default": False,
+        "default": False,  # Desactivado por defecto (granjas pequeñas no lo usan)
     },
     "reportes_avanzados": {
         "nombre": "Reportes Avanzados",
@@ -79,9 +79,9 @@ MODULOS_DISPONIBLES = {
     },
     "fabricacion_alimento": {
         "nombre": "Fabricación de Alimento",
-        "descripcion": "Fórmulas y materias primas.",
+        "descripcion": "Fórmulas y materias primas para alimento propio.",
         "obligatorio": False,
-        "default": False,
+        "default": False,  # Desactivado por defecto (solo granjas que fabrican)
     },
     "faenado": {
         "nombre": "Faenado",

@@ -4,8 +4,8 @@ import { useGranja } from "../context/GranjaContext";
 import {
   LayoutDashboard, Egg, ShoppingCart, Users,
   Package, DollarSign, LogOut, Menu, Bell, Settings, Building2, Wheat,
-  UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope,
-  FileText, TrendingUp, Factory, CircleHelp, ShieldCheck
+  UserCog, Truck, ShoppingBag, BarChart2, Bird, ChevronDown, Box, Stethoscope,
+  FileText, TrendingUp, Factory, CircleHelp, ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThemeToggle from "./ThemeToggle";
@@ -29,7 +29,6 @@ export default function Layout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [comercializacionOpen, setComercializacionOpen] = useState(false);
-  const [inventarioOpen, setInventarioOpen] = useState(false);
 
   const { tieneModulo, loading: loadingModulos } = useModulos();
   const moduloVisible = (codigo) => loadingModulos || tieneModulo(codigo);
@@ -44,15 +43,9 @@ export default function Layout({ children }) {
     location.pathname.startsWith("/productos") ||
     location.pathname.startsWith("/pos");
 
-  const rutaInventarioActiva =
-    location.pathname.startsWith("/insumos") ||
-    location.pathname.startsWith("/proveedores") ||
-    location.pathname.startsWith("/compras");
-
   useEffect(() => {
     if (rutaComercializacionActiva) setComercializacionOpen(true);
-    if (rutaInventarioActiva) setInventarioOpen(true);
-  }, [rutaComercializacionActiva, rutaInventarioActiva]);
+  }, [rutaComercializacionActiva]);
 
   const handleLogout = async () => {
     try {
@@ -173,22 +166,16 @@ export default function Layout({ children }) {
       ],
     },
     // ============================================================
-    // INVENTARIO (acordeón)
+    // INVENTARIO (unificado)
     // ============================================================
     {
       grupo: "Inventario",
       items: [
         {
-          name: "Insumos",
+          name: "Inventario",
+          path: "/inventario",
           icon: Package,
-          show: esSuperadmin || esAdminGranja || esAlmacen || esProduccion,
-          isOpen: inventarioOpen,
-          setOpen: setInventarioOpen,
-          children: [
-            { name: "Alimentos", path: "/insumos", search: "?tipo=alimento", icon: Wheat },
-            { name: "Medicamentos", path: "/insumos", search: "?tipo=medicamento", icon: Pill },
-            { name: "Insumos Generales", path: "/insumos", search: "?tipo=general", icon: Package },
-          ],
+          show: esSuperadmin || esAdminGranja || esAlmacen || esProduccion || esVentas,
         },
         {
           name: "Proveedores",

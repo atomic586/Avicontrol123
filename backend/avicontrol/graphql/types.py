@@ -5,6 +5,7 @@ Tipos GraphQL de AVICONTROL.
 from typing import Optional, List
 from datetime import date, datetime, time
 from decimal import Decimal
+from django.db.models import Count, Sum
 
 import strawberry
 import strawberry_django
@@ -14,14 +15,15 @@ from avicontrol.models import (
     Usuario, Cliente, Granja, Galpon, Lote,
     Produccion, Producto, Insumo, Pedido, DetallePedido, Venta, PagoVenta,
     GeneracionAbono, ConfiguracionTienda,
-    Proveedor, Compra, DetalleCompra, Almacen, MovimientoStock,
+    Proveedor, Compra, DetalleCompra, MovimientoStock,
     Rol, Auditoria, MovimientoAve,
     ConsumoInsumo, MedicamentoEnAlimento, TarifaProducto,
     ConfiguracionGranja,
     Vacuna, PlanSanitario, Tratamiento, LimpiezaGalpon, ControlRoedores,
     RegistroPeso, Incubacion, VentaAve, CostoLote,
-    Recibo, ReglaNotificacion, Notificacion, RegistroAmbiente, RegistroFaena,  MateriaPrima, FormulaAlimento, IngredienteFormula, ProduccionAlimento, RutaReparto, ParadaRuta,
-    
+    Recibo, ReglaNotificacion, Notificacion, RegistroAmbiente, RegistroFaena,
+    MateriaPrima, FormulaAlimento, IngredienteFormula, ProduccionAlimento,
+    RutaReparto, ParadaRuta,
 )
 from avicontrol.gallinaza_models import (
     ProductoGallinaza, EntradaGallinaza, VentaGallinaza,
@@ -94,17 +96,12 @@ class UsuarioType:
     activo: bool
     is_active: bool
     granja: Optional["GranjaType"]
-    granja_id: Optional[strawberry.ID]   # ✅ FIX: expone granjaId en GraphQL
+    granja_id: Optional[strawberry.ID] = strawberry_django.field(field_name="granja_id")
     roles: List[RolType]
-    creado_en: datetime     
+    creado_en: datetime
 
-    @strawberry.field
-    def es_superadmin(self) -> bool:
-        return self.es_superadmin
-
-    @strawberry.field
-    def rol_principal(self) -> str:
-        return self.rol_principal
+    es_superadmin: bool = strawberry_django.field()
+    rol_principal: str = strawberry_django.field()
 
 
 # ============================================================
@@ -117,7 +114,8 @@ class ModuloDisponibleType:
     descripcion: str
     obligatorio: bool
     activo_por_defecto: bool
-    padre: Optional[str] = None          # 🔧 añadido (o quítalo del resolver si no lo quieres)
+    padre: Optional[str] = None
+
 
 @strawberry_django.type(Granja)
 class GranjaType:
@@ -128,12 +126,16 @@ class GranjaType:
     telefono: str
     email: str
     activo: bool
-    creado_en: datetime 
+    creado_en: datetime
     razon_social: Optional[str]
     nit: Optional[str]
     propietario: Optional[str]
     logo_url: Optional[str]
     imagen_hero_url: Optional[str]
+
+    # 🔧 campos internos: se cargan del ORM pero NO se exponen en GraphQL
+    logo: strawberry.Private[Optional[object]] = None
+    imagen_hero: strawberry.Private[Optional[object]] = None
 
     @strawberry.field
     def logo_final(self, info: Info) -> Optional[str]:
@@ -160,12 +162,12 @@ class ConfiguracionGranjaType:
     def tiene_ambiente(self) -> bool:
         return "ambiente" in (self.modulos_activos or [])
 
-    @strawberry.field
-    def api_key_ambiente(self) -> Optional[str]:        # 🔧 renombrado: NO choca con el campo
+    @strawberry.field(name="api_key_ambiente")
+    def _api_key_ambiente(self) -> Optional[str]:
         """Solo se expone si el módulo Ambiente está activo."""
         if "ambiente" not in (self.modulos_activos or []):
             return None
-        return self.ambiente_api_key                    # ✅ accede al campo del modelo
+        return self.ambiente_api_key
 
     @strawberry.field
     def modulos(self) -> List[ModuloDisponibleType]:
@@ -182,6 +184,7 @@ class ConfiguracionGranjaType:
             for codigo, data in MODULOS_DISPONIBLES.items()
         ]
 
+
 # ============================================================
 # CLIENTE
 # ============================================================
@@ -189,6 +192,7 @@ class ConfiguracionGranjaType:
 class ClienteType:
     id: strawberry.ID
     granja: GranjaType
+    granja_id: strawberry.ID
     nombres: str
     apellidos: str
     dni: str
@@ -201,7 +205,6 @@ class ClienteType:
     activo: bool
     puede_loguearse: bool
     creado_en: datetime
-    granja_id: strawberry.ID
 
 
 @strawberry.type
@@ -226,9 +229,7 @@ class GalponType:
     capacidad_aves: int
     activo: bool
 
-    @strawberry.field
-    def aves_actuales(self) -> int:
-        return self.aves_actuales
+    aves_actuales: int = strawberry_django.field()
 
 
 @strawberry_django.type(Lote)
@@ -236,7 +237,7 @@ class LoteType:
     id: strawberry.ID
     granja_id: strawberry.ID
     galpon: GalponType
-    galpon_id: strawberry.ID  
+    galpon_id: strawberry.ID
     codigo: str
     raza: str
     fecha_ingreso: date
@@ -245,17 +246,10 @@ class LoteType:
     estado: str
     etapa: str
 
-    @strawberry.field
-    def aves_actuales(self) -> int:
-        return self.aves_actuales
-
-    @strawberry.field
-    def porcentaje_mortalidad(self) -> float:
-        return self.porcentaje_mortalidad
-
-    @strawberry.field
-    def edad_semanas(self) -> Optional[int]:
-        return self.edad_semanas
+    # ✅ properties del modelo → strawberry_django las resuelve solas
+    aves_actuales: int = strawberry_django.field()
+    porcentaje_mortalidad: float = strawberry_django.field()
+    edad_semanas: Optional[int] = strawberry_django.field()
 
 
 # ============================================================
@@ -271,9 +265,8 @@ class MovimientoAveType:
     fecha: date
     motivo: str
     lote_destino_id: Optional[strawberry.ID]
-    creado_en: str
+    creado_en: datetime
 
-    # --- CAMPOS CALCULADOS ---
     @strawberry.field
     def lote_codigo(self) -> str:
         return self.lote.codigo if self.lote else ""
@@ -298,7 +291,6 @@ class ProduccionType:
     huevos_descartados: int
     total: int
 
-    # --- CAMPOS CALCULADOS (Para mostrar nombres en el frontend) ---
     @strawberry.field
     def lote_codigo(self) -> str:
         return self.lote.codigo if self.lote else ""
@@ -312,6 +304,12 @@ class ProduccionType:
         return self.lote.galpon.codigo if self.lote and self.lote.galpon else ""
 
 
+@strawberry.type
+class ConteoNotificacionesType:
+    granja_id: Optional[strawberry.ID]
+    granja_nombre: Optional[str]
+    total: int
+    no_leidas: int
 # ============================================================
 # PRODUCTOS / INSUMOS
 # ============================================================
@@ -329,9 +327,7 @@ class ProductoType:
     stock_minimo: Decimal
     activo: bool
 
-    @strawberry.field
-    def stock_bajo(self) -> bool:
-        return self.stock_bajo
+    stock_bajo: bool = strawberry_django.field()
 
     @strawberry.field
     def imagen_url(self, info: Info) -> Optional[str]:
@@ -339,7 +335,6 @@ class ProductoType:
             return None
         try:
             url = self.imagen.url
-            # Si es relativa ("/media/..."), construir URL absoluta
             if url.startswith("/"):
                 request = getattr(info.context, "request", None)
                 if request:
@@ -372,9 +367,9 @@ class InsumoType:
     precio_unitario: Decimal
     fecha_vencimiento: Optional[date]
 
-    @strawberry.field
-    def stock_bajo(self) -> bool:
-        return self.stock_bajo
+    stock_bajo: bool = strawberry_django.field()
+
+
 # ============================================================
 # PEDIDO / DETALLE / VENTA
 # ============================================================
@@ -387,13 +382,7 @@ class DetallePedidoType:
     subtotal: Decimal
 
 
-@strawberry.type
-class DetallePedidoCompletoType:
-    id: strawberry.ID
-    producto: ProductoBasicoType
-    cantidad: Decimal
-    precio_unitario: Decimal
-    subtotal: Decimal
+DetallePedidoCompletoType = DetallePedidoType
 
 
 @strawberry_django.type(Pedido)
@@ -416,11 +405,12 @@ class PedidoCompletoType:
     estado: str
     estado_entrega: str
     total: Decimal
-    creado_en: str
+    creado_en: datetime
 
     @strawberry.field
-    def detalles(self) -> List[DetallePedidoCompletoType]:
+    def detalles(self) -> List[DetallePedidoType]:
         return list(self.detalles.all())
+
 
 @strawberry_django.type(Venta)
 class VentaType:
@@ -447,7 +437,12 @@ class VentaCompletaType:
     def saldo_pendiente(self) -> Decimal:
         from django.db.models import Sum
 
-        pagado = PagoVenta.objects.filter(venta_id=self.id).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        pagado = (
+            PagoVenta.objects
+            .filter(venta_id=self.id)
+            .aggregate(total=Sum("monto"))["total"]
+            or Decimal("0")
+        )
         return max(self.monto_total - pagado, Decimal("0"))
 
     @strawberry.field
@@ -488,41 +483,36 @@ class ConfiguracionTiendaType:
     granja: GranjaType
     granja_id: strawberry.ID
 
-    # ---- Info básica de la tienda ----
     nombre_tienda: str
     descripcion: str
 
-    # ---- Hero (banner principal) ----
     hero_titulo: str
     hero_subtitulo: str
     hero_cta_texto: str
     hero_imagen_url: Optional[str]
 
-    # ---- Contacto ----
     telefono_contacto: str
     whatsapp_contacto: str
     email_contacto: str
     direccion_contacto: str
 
-    # ---- Redes sociales ----
     facebook_url: str
     instagram_url: str
     tiktok_url: str
 
-    # ---- Configuración de la tienda ----
     mostrar_precios: bool
     permitir_pedidos: bool
     color_primario: str
     color_secundario: str
 
-    # ---- Estado ----
     activo: bool
     actualizado_en: datetime
 
-    # ---- Campos calculados ----
+    # 🔧 campo interno: se carga del ORM pero no se expone
+    hero_imagen: strawberry.Private[Optional[object]] = None
+
     @strawberry.field
     def hero_imagen_url_efectiva(self, info: Info) -> Optional[str]:
-        """URL efectiva: imagen subida > URL externa > None (absoluta)."""
         if self.hero_imagen:
             try:
                 url = self.hero_imagen.url
@@ -537,8 +527,16 @@ class ConfiguracionTiendaType:
 
     @strawberry.field
     def hero_imagen_final(self, info: Info) -> Optional[str]:
-        """Alias de compatibilidad (algunos componentes lo piden así)."""
         return self.hero_imagen_url_efectiva(info)
+
+
+# ============================================================
+# PROVEEDOR / COMPRA / STOCK
+# ============================================================
+# ============================================================
+# PROVEEDOR / COMPRA / STOCK
+# ============================================================
+
 # ============================================================
 # PROVEEDOR / COMPRA / STOCK
 # ============================================================
@@ -546,14 +544,39 @@ class ConfiguracionTiendaType:
 class ProveedorType:
     id: strawberry.ID
     granja_id: strawberry.ID
+    granja: GranjaType
     nombre: str
     contacto: str
     telefono: str
     email: Optional[str]
     direccion: str
     activo: bool
+    creado_en: datetime
 
+    insumos_que_provee: List["InsumoType"]
+    productos_que_provee: List["ProductoType"]
 
+    @strawberry.field
+    def total_compras(self) -> Decimal:
+        from django.db.models import Sum
+        agg = self.compras.aggregate(t=Sum("total"))
+        return agg["t"] or Decimal("0")
+
+    @strawberry.field
+    def cantidad_compras(self) -> int:
+        return self.compras.count()
+
+    @strawberry.field
+    def ultima_compra_fecha(self) -> Optional[date]:
+        ultima = self.compras.order_by("-fecha").first()
+        return ultima.fecha if ultima else None
+
+    @strawberry.field
+    def saldo_pendiente(self) -> Decimal:
+        from django.db.models import Sum
+        agg = self.compras.filter(estado="pendiente").aggregate(t=Sum("total"))
+        return agg["t"] or Decimal("0")
+    
 @strawberry_django.type(DetalleCompra)
 class DetalleCompraType:
     id: strawberry.ID
@@ -569,13 +592,15 @@ class CompraCompletaType:
     id: strawberry.ID
     granja_id: strawberry.ID
     proveedor: ProveedorType
-    proveedor_id: strawberry.ID 
+    proveedor_id: strawberry.ID
     fecha: date
     numero_factura: str
     estado: str
     total: Decimal
-    detalles: List[DetalleCompraType]
 
+    @strawberry.field
+    def detalles(self) -> List[DetalleCompraType]:
+        return list(self.detalles.all())
 
 @strawberry_django.type(MovimientoStock)
 class MovimientoStockType:
@@ -590,7 +615,42 @@ class MovimientoStockType:
     producto_id: Optional[strawberry.ID]
     insumo_id: Optional[strawberry.ID]
 
+@strawberry.type
+class DetalleCompraProveedorType:
+    """Resumen de un artículo comprado a un proveedor."""
+    insumo_id: Optional[strawberry.ID]
+    producto_id: Optional[strawberry.ID]
+    nombre: str
+    tipo: str                      # "insumo" | "producto"
+    cantidad_total: Decimal
+    total_gastado: Decimal
+    precio_promedio: Decimal
+    ultima_compra_fecha: Optional[date]
+    cantidad_compras: int
 
+
+@strawberry.type
+class CompraResumenType:
+    """Resumen de una compra individual para el detalle del proveedor."""
+    id: strawberry.ID
+    fecha: date
+    numero_factura: str
+    estado: str
+    total: Decimal
+    items: int
+
+
+@strawberry.type
+class ProveedorDetalleType:
+    """Detalle completo de un proveedor con historial y resumen de compras."""
+    proveedor: ProveedorType
+    compras: List[CompraResumenType]
+    articulos: List[DetalleCompraProveedorType]
+    total_compras: Decimal
+    cantidad_compras: int
+    saldo_pendiente: Decimal
+    ultima_compra_fecha: Optional[date]
+    primera_compra_fecha: Optional[date]
 # ============================================================
 # CONSUMOS / MEDICAMENTOS / TARIFAS
 # ============================================================
@@ -604,7 +664,6 @@ class ConsumoInsumoType:
     cantidad: Decimal
     observaciones: str
 
-    # --- CAMPOS CALCULADOS ---
     @strawberry.field
     def lote_codigo(self) -> str:
         return self.lote.codigo if self.lote else ""
@@ -653,13 +712,11 @@ class ProductoGallinazaType:
     precio_bulto: Decimal
     precio_kg: Decimal
     precio_tonelada: Decimal
-    stock_actual_kg: Decimal          # ← columna real del modelo (sí está expuesta)
+    stock_actual_kg: Decimal
     stock_minimo_kg: Decimal
     activo: bool
 
-    @strawberry.field
-    def stock_bajo(self) -> bool:
-        return self.stock_actual_kg < self.stock_minimo_kg
+    stock_bajo: bool = strawberry_django.field()
 
 
 @strawberry_django.type(EntradaGallinaza)
@@ -670,8 +727,8 @@ class EntradaGallinazaType:
     cantidad_kg: Decimal
     origen: str
     observaciones: str
-    usuario_id: Optional[strawberry.ID]      
-    created_at: datetime     
+    usuario_id: Optional[strawberry.ID]
+    created_at: datetime
 
 
 @strawberry_django.type(DetalleVentaGallinaza)
@@ -709,38 +766,40 @@ class VentaGallinazaType:
     monto_recibido: Decimal
     cambio: Decimal
 
-    @strawberry.field
-    def nombre_cliente(self) -> Optional[str]:
+    total_pagado: Decimal = strawberry_django.field()
+    saldo_pendiente: Decimal = strawberry_django.field()
+
+    @strawberry.field(name="nombre_cliente")
+    def _nombre_cliente(self) -> Optional[str]:
         if self.cliente:
             return f"{self.cliente.nombres} {self.cliente.apellidos}".strip()
         return None
 
-    @strawberry.field
-    def total_pagado(self) -> Decimal:
-        return self.total_pagado
-
-    @strawberry.field
-    def saldo_pendiente(self) -> Decimal:
-        return self.saldo_pendiente
-
-    @strawberry.field
-    def detalles(self) -> List[DetalleVentaGallinazaType]:
+    @strawberry.field(name="detalles")
+    def _detalles(self) -> List[DetalleVentaGallinazaType]:
         return list(self.detalles.all())
 
-    @strawberry.field
-    def pagos(self) -> List[PagoGallinazaType]:
+    @strawberry.field(name="pagos")
+    def _pagos(self) -> List[PagoGallinazaType]:
         return list(self.pagos.all())
 
 
 @strawberry_django.type(MovimientoGallinaza)
 class MovimientoGallinazaType:
     id: strawberry.ID
+    granja_id: strawberry.ID
     producto_id: strawberry.ID
     tipo: str
     cantidad_kg: Decimal
     referencia: str
-    creado_en: str
-    created_at: datetime 
+    entrada_id: Optional[strawberry.ID]
+    detalle_venta_id: Optional[strawberry.ID]
+    usuario_id: Optional[strawberry.ID]
+    created_at: datetime
+
+    @strawberry.field(name="creado_en")
+    def _creado_en(self) -> datetime:
+        return self.created_at
 
 
 # ============================================================
@@ -763,8 +822,8 @@ class VacunaType:
 class PlanSanitarioType:
     id: strawberry.ID
     lote_id: strawberry.ID
-    insumo: Optional[InsumoType]        
-    vacuna: Optional[VacunaType]        
+    insumo: Optional[InsumoType]
+    vacuna: Optional[VacunaType]
     fecha_programada: date
     dosis: str
     aplicada: bool
@@ -779,7 +838,7 @@ class TratamientoType:
     lote_id: strawberry.ID
     medicamento: InsumoType
     dosis: str
-    cantidad_usada: Decimal          
+    cantidad_usada: Decimal
     fecha_inicio: date
     fecha_fin: Optional[date]
     periodo_retiro_dias: int
@@ -826,14 +885,11 @@ class RegistroPesoType:
     id: strawberry.ID
     lote_id: strawberry.ID
     fecha: date
-    peso_promedio_g: Decimal  # ✅ Campo real del modelo
+    peso_promedio_g: Decimal
     muestras: int
     observaciones: str
 
-    @strawberry.field
-    def peso_promedio_kg(self) -> Decimal:
-        # @property del modelo (no es campo de BD)
-        return self.peso_promedio_kg
+    peso_promedio_kg: Decimal = strawberry_django.field()
 
 
 @strawberry_django.type(Incubacion)
@@ -861,20 +917,13 @@ class VentaAveType:
     total: Decimal
     observaciones: str
 
-from datetime import date, datetime
-from typing import Optional
-from decimal import Decimal
-
-import strawberry
-import strawberry_django
-
 
 @strawberry_django.type(RegistroFaena)
 class RegistroFaenaType:
     id: strawberry.ID
     granja_id: strawberry.ID
     lote_id: strawberry.ID
-    lote: LoteType                          # ✅ exponer la relación
+    lote: LoteType
     fecha: date
     tipo: str
     cantidad_aves: int
@@ -882,8 +931,10 @@ class RegistroFaenaType:
     peso_canal_kg: Decimal
     rendimiento_pct: Decimal
     responsable: str
-    observaciones: Optional[str]            # ✅ opcional
-    creado_en: datetime                     # ✅ datetime, no str
+    observaciones: Optional[str]
+    creado_en: datetime
+
+
 @strawberry_django.type(CostoLote)
 class CostoLoteType:
     id: strawberry.ID
@@ -895,9 +946,7 @@ class CostoLoteType:
     huevos_producidos: int
     costo_por_huevo: Decimal
 
-    @strawberry.field
-    def costo_total(self) -> Decimal:
-        return self.costo_total
+    costo_total: Decimal = strawberry_django.field()
 
 
 # ============================================================
@@ -907,6 +956,7 @@ class CostoLoteType:
 class ReciboType:
     id: strawberry.ID
     granja_id: strawberry.ID
+    granja: GranjaType          # ✅ agregado
     tipo: str
     numero: str
     fecha: date
@@ -936,29 +986,28 @@ class ReglaNotificacionType:
 class NotificacionType:
     id: strawberry.ID
     granja_id: strawberry.ID
+    granja: GranjaType          # ✅ agregado
     regla_id: Optional[strawberry.ID]
     mensaje: str
     leida: bool
-    creada_en: str
-
+    creada_en: datetime
 
 # ============================================================
-# BIOSEGURIDAD Y AMBIENTE (FASE 8)
+# AMBIENTE (FASE 8)
 # ============================================================
-# avicontrol/types.py
-
 @strawberry_django.type(RegistroAmbiente)
 class RegistroAmbienteType:
     id: strawberry.ID
     galpon_id: strawberry.ID
     fecha: date
-    temperatura_c: Optional[Decimal]     
-    humedad_pct: Optional[Decimal]       
-    consumo_agua_l: Optional[Decimal]    
+    temperatura_c: Optional[Decimal]
+    humedad_pct: Optional[Decimal]
+    consumo_agua_l: Optional[Decimal]
     observaciones: str
 
+
 # ============================================================
-# TIPOS: FABRICACIÓN DE ALIMENTO
+# FABRICACIÓN DE ALIMENTO
 # ============================================================
 @strawberry_django.type(MateriaPrima)
 class MateriaPrimaType:
@@ -976,11 +1025,13 @@ class MateriaPrimaType:
     def stock_bajo(self) -> bool:
         return self.stock_kg <= self.stock_minimo_kg
 
+
 @strawberry_django.type(IngredienteFormula)
 class IngredienteFormulaType:
     id: strawberry.ID
     materia_prima: MateriaPrimaType
     porcentaje: Decimal
+
 
 @strawberry_django.type(FormulaAlimento)
 class FormulaAlimentoType:
@@ -1002,6 +1053,7 @@ class FormulaAlimentoType:
     def suma_porcentajes(self) -> Decimal:
         return sum((i.porcentaje for i in self.ingredientes.all()), Decimal("0"))
 
+
 @strawberry_django.type(ProduccionAlimento)
 class ProduccionAlimentoType:
     id: strawberry.ID
@@ -1015,10 +1067,10 @@ class ProduccionAlimentoType:
     observaciones: str
     creado_en: datetime
 
-# ============================================================
-# TIPOS: REPARTO A DOMICILIO
-# ============================================================
 
+# ============================================================
+# REPARTO A DOMICILIO
+# ============================================================
 @strawberry_django.type(RutaReparto)
 class RutaRepartoType:
     id: strawberry.ID
@@ -1030,7 +1082,6 @@ class RutaRepartoType:
     creado_en: datetime
     repartidor: Optional[UsuarioType]
 
-    # 📍 NUEVOS CAMPOS DE UBICACIÓN
     punto_partida: str
     punto_llegada: str
 
@@ -1073,3 +1124,81 @@ class ParadaRutaType:
     observaciones: str
     firma_url: str
     pedido: PedidoCompletoType
+
+    # ============================================================
+# INVENTARIO UNIFICADO
+# ============================================================
+@strawberry.type
+class InventarioItemType:
+    id: str
+    tipo: str
+    nombre: str
+    presentacion: str
+    stock: Decimal
+    stock_minimo: Decimal
+    precio_unitario: Decimal
+    valor_total: Decimal
+    stock_bajo: bool
+    fecha_vencimiento: Optional[date]
+    granja_id: Optional[strawberry.ID]
+    granja_nombre: Optional[str]
+    es_insumo: bool
+    insumo_id: Optional[strawberry.ID]
+    producto_id: Optional[strawberry.ID]
+
+
+@strawberry.type
+class ResumenInventarioType:
+    total_alimentos: int
+    total_medicamentos: int
+    total_vacunas: int
+    total_vitaminas: int
+    total_otros: int
+    total_productos: int
+    total_insumos: int
+    insumos_bajo_stock: int
+    productos_bajo_stock: int
+    valor_total_insumos: Decimal
+    valor_total_productos: Decimal
+    insumos_por_vencer: int
+
+@strawberry.type
+class InsumoStockBajoType:
+    id: strawberry.ID
+    nombre: str
+    tipo: str
+    stock: Decimal
+    stock_minimo: Decimal
+    stock_bajo: bool
+    precio_unitario: Decimal
+
+
+@strawberry.type
+class InsumoPorVencerType:
+    id: strawberry.ID
+    nombre: str
+    tipo: str
+    stock: Decimal
+    fecha_vencimiento: Optional[date]
+    dias_restantes: int
+
+@strawberry.type
+class SaldoVentaType:
+    venta_id: strawberry.ID
+    monto_total: Decimal
+    monto_pagado: Decimal
+    saldo: Decimal
+
+@strawberry.type
+class ProduccionDiariaType:
+    fecha: date
+    total: int
+    primera: int
+    segunda: int
+    tercera: int
+    descartados: int
+
+@strawberry.type
+class MortalidadDiariaType:
+    fecha: date
+    muertes: int

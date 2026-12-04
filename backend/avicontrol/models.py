@@ -453,6 +453,14 @@ class Producto(models.Model):
     # --- Imagen del producto ---
     imagen = models.ImageField(upload_to='productos/', blank=True, null=True)
 
+    # ✅ NUEVO: proveedores que surten este producto
+    proveedores = models.ManyToManyField(
+        "Proveedor",
+        blank=True,
+        related_name="productos_que_provee",
+        help_text="Proveedores habituales de este producto.",
+    )
+
     class Meta:
         db_table = "producto"
         verbose_name = "Producto"
@@ -466,7 +474,6 @@ class Producto(models.Model):
 
     def __str__(self):
         return f"{self.nombre} ({self.get_tipo_display()})"
-
 
 # ============================================================
 # 8. INSUMO
@@ -489,6 +496,14 @@ class Insumo(models.Model):
     fecha_vencimiento = models.DateField(null=True, blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
+    # ✅ NUEVO: proveedores que surten este insumo
+    proveedores = models.ManyToManyField(
+        "Proveedor",
+        blank=True,
+        related_name="insumos_que_provee",
+        help_text="Proveedores habituales de este insumo.",
+    )
+
     class Meta:
         db_table = "insumo"
         verbose_name = "Insumo"
@@ -502,7 +517,6 @@ class Insumo(models.Model):
 
     def __str__(self):
         return f"{self.nombre} ({self.get_tipo_display()})"
-
 
 # ============================================================
 # 9. GENERACIÓN DE ABONO
@@ -1279,18 +1293,70 @@ class CostoLote(models.Model):
             + self.mano_obra_total
         )
 
+    # ------------------------------------------------------------
+    # 1) Recalcular SOLO huevos + costo_por_huevo (con quantize)
+    # ------------------------------------------------------------
     def recalcular(self):
         from django.db.models import Sum
         self.huevos_producidos = Produccion.objects.filter(
             lote=self.lote
         ).aggregate(t=Sum("total"))["t"] or 0
-        self.costo_por_huevo = (
-            self.costo_total / self.huevos_producidos
-            if self.huevos_producidos > 0
-            else Decimal("0")
-        )
-        self.save()
 
+        if self.huevos_producidos > 0:
+            self.costo_por_huevo = (
+                self.costo_total / self.huevos_producidos
+            ).quantize(Decimal("0.0001"))
+        else:
+            self.costo_por_huevo = Decimal("0.0000")
+
+        self.save(update_fields=[
+            "huevos_producidos", "costo_por_huevo", "actualizado_en",
+        ])
+        return self
+
+    # ------------------------------------------------------------
+    # 2) Recalcular TODO desde ConsumoInsumo (única fuente de verdad)
+    # ------------------------------------------------------------
+    @classmethod
+    def recalcular_para_lote(cls, lote):
+        """
+        Recalcula (o crea) el CostoLote de un lote agregando TODOS los costos
+        desde ConsumoInsumo (única fuente de verdad).
+
+        - alimento_total: insumos tipo 'alimento' + 'vitamina'
+        - medicinas_total: insumos tipo 'medicamento'
+        - vacunas_total: insumos tipo 'vacuna'
+        - mano_obra_total: SIEMPRE manual (no se auto-calcula)
+
+        Llamar tras registrar consumo, producción o venta de aves.
+        """
+        from django.db.models import Sum, F, DecimalField
+        from django.db.models.functions import Coalesce
+
+        costo, _ = cls.objects.get_or_create(lote=lote)
+
+        def _sumar(tipos_insumo):
+            return (
+                ConsumoInsumo.objects.filter(lote=lote, insumo__tipo__in=tipos_insumo)
+                .aggregate(
+                    t=Coalesce(
+                        Sum(F("cantidad") * F("insumo__precio_unitario")),
+                        Decimal("0"),
+                        output_field=DecimalField(),
+                    )
+                )["t"]
+                or Decimal("0")
+            )
+
+        costo.alimento_total = _sumar(["alimento", "vitamina"])
+        costo.medicinas_total = _sumar(["medicamento"])
+        costo.vacunas_total = _sumar(["vacuna"])
+        # mano_obra_total no se toca: es manual
+
+        costo.save(update_fields=[
+            "alimento_total", "medicinas_total", "vacunas_total", "actualizado_en",
+        ])
+        return costo.recalcular()
 
 # ============================================================
 # MÓDULO FACTURACIÓN INTERNA (RECIBOS) — FASE 4
