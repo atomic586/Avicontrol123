@@ -9,8 +9,8 @@ import os
 from dotenv import load_dotenv
 from corsheaders.defaults import default_headers
 
-# Cargar variables del archivo .env
-load_dotenv()
+# Cargar variables del archivo .env sin reemplazar valores del entorno del proceso.
+load_dotenv(override=False)
 
 # Ruta base del proyecto
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -19,9 +19,37 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # ============================================
 # SEGURIDAD
 # ============================================
-SECRET_KEY = os.getenv("SECRET_KEY", "django-insecure-fallback")
-DEBUG = os.getenv("DEBUG", "True") == "True"
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
+def _env_bool(nombre: str, default: str = "False") -> bool:
+    return os.getenv(nombre, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+DEBUG = _env_bool("DEBUG", "False")
+SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if not DEBUG:
+        raise RuntimeError("SECRET_KEY es obligatorio cuando DEBUG=False.")
+    SECRET_KEY = "dev-only-avicontrol-insecure-key-change-me"
+
+ALLOWED_HOSTS = [host.strip() for host in os.getenv(
+    "ALLOWED_HOSTS", "127.0.0.1,localhost"
+).split(",") if host.strip()]
+if not DEBUG and "*" in ALLOWED_HOSTS:
+    raise RuntimeError("ALLOWED_HOSTS no puede contener '*' cuando DEBUG=False.")
+
+# Permite servir la app en HTTP durante desarrollo local; en producción sigue
+# forzando HTTPS salvo que el despliegue lo configure explícitamente.
+SECURE_SSL_REDIRECT = _env_bool("SECURE_SSL_REDIRECT", "False" if DEBUG else "True")
+SESSION_COOKIE_SECURE = not DEBUG and _env_bool("SESSION_COOKIE_SECURE", "True")
+CSRF_COOKIE_SECURE = not DEBUG and _env_bool("CSRF_COOKIE_SECURE", "True")
+SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000")) if not DEBUG else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG and _env_bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", "True")
+X_FRAME_OPTIONS = "DENY"
+_proxy_ssl_header = os.getenv("SECURE_PROXY_SSL_HEADER", "").strip()
+if not DEBUG and _proxy_ssl_header:
+    header, separator, value = _proxy_ssl_header.partition(",")
+    if not separator or not header.strip() or not value.strip():
+        raise RuntimeError("SECURE_PROXY_SSL_HEADER debe tener formato 'HTTP_HEADER,valor'.")
+    SECURE_PROXY_SSL_HEADER = (header.strip(), value.strip())
 
 
 # ============================================
@@ -168,8 +196,10 @@ if _frontend_unico:
     _origenes.add(_frontend_unico.strip())
 
 CORS_ALLOWED_ORIGINS = sorted(_origenes)
+CORS_ALLOW_CREDENTIALS = _env_bool("CORS_ALLOW_CREDENTIALS", "True")
+if "*" in CORS_ALLOWED_ORIGINS and CORS_ALLOW_CREDENTIALS:
+    raise RuntimeError("CORS_ALLOWED_ORIGINS no admite '*' con credenciales.")
 CORS_ALLOW_HEADERS = [*default_headers, "x-cliente-token"]
-CORS_ALLOW_CREDENTIALS = True
 
 CSRF_TRUSTED_ORIGINS = CORS_ALLOWED_ORIGINS
 
@@ -202,7 +232,7 @@ EMAIL_BACKEND = os.getenv(
 )
 EMAIL_HOST = os.getenv("EMAIL_HOST", "")
 EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
-EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+EMAIL_USE_TLS = _env_bool("EMAIL_USE_TLS", "True")
 EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
 EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "AVICONTROL <no-reply@avicontrol.local>")

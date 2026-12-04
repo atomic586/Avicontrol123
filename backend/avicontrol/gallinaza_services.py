@@ -3,7 +3,7 @@
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Max, Sum
+from django.db.models import F, Max, Sum
 from django.utils import timezone
 
 from .gallinaza_models import (
@@ -121,8 +121,10 @@ def registrar_venta(*, granja, fecha, lineas, metodo_pago, cliente_id=None,
             venta=venta, producto=producto, unidad_vendida=unidad, cantidad=cantidad,
             cantidad_kg=kg, precio_unitario=precio, subtotal=subtotal,
         )
-        producto.stock_actual_kg -= kg
-        producto.save(update_fields=["stock_actual_kg", "updated_at"])
+        ProductoGallinaza.objects.filter(pk=producto.pk).update(
+            stock_actual_kg=F("stock_actual_kg") - kg,
+            updated_at=timezone.now(),
+        )
         MovimientoGallinaza.objects.create(
             granja=granja, producto=producto, tipo="salida", cantidad_kg=kg,
             referencia=f"Venta #{venta.numero}", detalle_venta=detalle, usuario=usuario,

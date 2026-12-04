@@ -5,14 +5,15 @@ import {
   LayoutDashboard, Egg, ShoppingCart, Users,
   Package, DollarSign, LogOut, Menu, Bell, Settings, Building2, Wheat,
   UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope,
-  FileText, TrendingUp, Factory, CircleHelp
+  FileText, TrendingUp, Factory, CircleHelp, ShieldCheck
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThemeToggle from "./ThemeToggle";
-import { useQuery } from "@apollo/client/react";
+import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import { useModulos } from "../hooks/useModulos";
 import { useNotificaciones } from "../hooks/useNotificaciones";
+import { LOGOUT_MUTATION } from "../graphql/auditoria";
 
 const GRANJAS_QUERY = gql`
   query GranjasParaSelector {
@@ -34,6 +35,7 @@ export default function Layout({ children }) {
   const moduloVisible = (codigo) => loadingModulos || tieneModulo(codigo);
 
   const { noLeidas } = useNotificaciones({ soloNoLeidas: true, limit: 50 });
+  const [logoutMutation] = useMutation(LOGOUT_MUTATION);
 
   const rutaComercializacionActiva =
     location.pathname.startsWith("/pedidos-entregas") ||
@@ -52,7 +54,12 @@ export default function Layout({ children }) {
     if (rutaInventarioActiva) setInventarioOpen(true);
   }, [rutaComercializacionActiva, rutaInventarioActiva]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await logoutMutation();
+    } catch {
+      // Si falla la red, igualmente cerramos la sesión local.
+    }
     cerrarSesion();
     navigate("/admin-login", { replace: true });
   };
@@ -231,6 +238,12 @@ export default function Layout({ children }) {
           name: "Usuarios",
           path: "/usuarios",
           icon: UserCog,
+          show: esSuperadmin || esAdminGranja,
+        },
+        {
+          name: "Auditoría",
+          path: "/auditoria",
+          icon: ShieldCheck,
           show: esSuperadmin || esAdminGranja,
         },
         {

@@ -1,7 +1,9 @@
 import { useState, useRef } from "react";
 import { Upload, X, Link as LinkIcon, Image as ImageIcon, Loader2 } from "lucide-react";
 
-const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const API_URL =
+  (import.meta.env.VITE_API_URL && import.meta.env.VITE_API_URL.trim()) ||
+  `${window.location.protocol}//${window.location.hostname}:8000/graphql/`;
 
 export default function ImageUploader({ label, onChange, type = "logo", initialPreview = "" }) {
   const [preview, setPreview] = useState(initialPreview);
@@ -25,8 +27,11 @@ export default function ImageUploader({ label, onChange, type = "logo", initialP
 
       // Normaliza la URL (quita /graphql/ si lo tiene)
       const baseUrl = API_URL.replace(/\/graphql\/?$/, "").replace(/\/+$/, "");
+      const staffToken = localStorage.getItem("avicontrol_token");
+      if (!staffToken) throw new Error("Debes iniciar sesión como personal para subir imágenes.");
       const response = await fetch(`${baseUrl}/api/upload/`, {
         method: "POST",
+        headers: { Authorization: `Bearer ${staffToken}` },
         body: formData,
       });
 

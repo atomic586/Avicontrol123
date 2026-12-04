@@ -21,9 +21,9 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.mail import send_mail
-from django.core.validators import URLValidator
+from django.core.validators import URLValidator, validate_email
 from django.db import transaction
-from django.db.models import Sum, Q, F
+from django.db.models import Sum, Q, F, ProtectedError
 from django.utils import timezone
 
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
@@ -39,7 +39,7 @@ from avicontrol.models import (
     ConfiguracionGranja,
     Vacuna, PlanSanitario, Tratamiento, LimpiezaGalpon, ControlRoedores,
     RegistroPeso, Incubacion, VentaAve, CostoLote,
-    Recibo, ReglaNotificacion, Notificacion, RegistroAmbiente, RegistroFaena, MateriaPrima, FormulaAlimento, IngredienteFormula, ProduccionAlimento, RutaReparto, ParadaRuta,
+    Recibo, PagoVenta, ReglaNotificacion, Notificacion, RegistroAmbiente, RegistroFaena, MateriaPrima, FormulaAlimento, IngredienteFormula, ProduccionAlimento, RutaReparto, ParadaRuta,
 )
 from avicontrol.gallinaza_models import (
     ProductoGallinaza, EntradaGallinaza, VentaGallinaza,
@@ -57,7 +57,7 @@ from .types import (
     DetallePedidoCompletoType, PedidoCompletoType, VentaCompletaType,
     ConfiguracionTiendaType, RolType,
     ProveedorType, CompraCompletaType, DetalleCompraType,
-    MovimientoAveType, ConsumoInsumoType, MedicamentoEnAlimentoType,
+    MovimientoAveType, MovimientoStockType, ConsumoInsumoType, MedicamentoEnAlimentoType,
     TarifaProductoType, ConfiguracionGranjaType,
     ProductoGallinazaType, EntradaGallinazaType, VentaGallinazaType,
     DetalleVentaGallinazaType, PagoGallinazaType, MovimientoGallinazaType,
@@ -65,8 +65,9 @@ from .types import (
     LimpiezaGalponType, ControlRoedoresType, AlertaSanitariaType,
     RegistroPesoType, IncubacionType, VentaAveType, CostoLoteType,
     ReciboType, ReglaNotificacionType, NotificacionType, RegistroAmbienteType, RegistroFaenaType, MateriaPrimaType, IngredienteFormulaType, RutaRepartoType, ParadaRutaType,
-    FormulaAlimentoType, ProduccionAlimentoType,
+    FormulaAlimentoType, ProduccionAlimentoType, AuditoriaType,
 )
+from .types import PagoVentaType
 from .auth_jwt import generar_tokens, usuario_desde_request
 
 
@@ -86,6 +87,12 @@ class ProduccionDiariaType:
 class MortalidadDiariaType:
     fecha: date
     muertes: int
+
+
+@strawberry.type
+class AuditoriaResultadoType:
+    total: int
+    items: List[AuditoriaType]
 
 
 @strawberry.type
@@ -114,6 +121,20 @@ class DetalleInput:
 
 
 @strawberry.input
+class PagoVentaInput:
+    monto: Decimal
+    metodo: str
+
+
+@strawberry.type
+class SaldoVentaType:
+    venta_id: strawberry.ID
+    monto_total: Decimal
+    monto_pagado: Decimal
+    saldo: Decimal
+
+
+@strawberry.input
 class LineaAbonoPedidoInput:
     producto_id: strawberry.ID
     unidad_vendida: str
@@ -122,7 +143,8 @@ class LineaAbonoPedidoInput:
 
 @strawberry.input
 class DetalleCompraInput:
-    insumo_id: strawberry.ID
+    insumo_id: Optional[strawberry.ID] = None
+    producto_id: Optional[strawberry.ID] = None
     cantidad: Decimal
     precio_unitario: Decimal
 
@@ -283,16 +305,94 @@ def requerir_acceso_granja(info: Info, granja_id) -> Usuario:
     user = usuario_desde_request(info.context.request)
     if not user:
         raise ValueError("No autenticado.")
-    roles_usuario = [r.codigo for r in user.roles.all()]
-    if Rol.SUPERADMIN in roles_usuario:
+    if user.es_superadmin:
         return user
-    if Rol.ADMIN_GRANJA in roles_usuario and str(user.granja_id) == str(granja_id):
+    if user.granja_id and str(user.granja_id) == str(granja_id):
         return user
     raise ValueError("No tienes permiso para ver esta granja.")
 
 
 def _verificar_modulo(info: Info, codigo: str) -> None:
     requerir_modulo(info, codigo)
+
+
+def _precio_producto_vigente(producto: Producto, fecha: date) -> Decimal:
+    tarifa = TarifaProducto.objects.filter(
+        producto=producto, granja=producto.granja, activo=True, fecha_inicio__lte=fecha,
+    ).filter(
+        Q(fecha_fin__isnull=True) | Q(fecha_fin__gte=fecha)
+    ).order_by("-fecha_inicio").first()
+    return tarifa.precio if tarifa else producto.precio_unitario
+
+
+def _descontar_stock_pedido(pedido: Pedido, detalles=None) -> None:
+    """Descuenta stock bajo lock y registra salida para cada producto vendido."""
+    detalles = list(detalles if detalles is not None else pedido.detalles.all())
+    almacen = Almacen.objects.select_for_update().filter(
+        granja=pedido.granja, activo=True
+    ).order_by("id").first()
+    if almacen is None:
+        almacen = Almacen.objects.create(granja=pedido.granja, nombre="Principal")
+
+    for detalle in detalles:
+        producto = Producto.objects.select_for_update().get(
+            pk=detalle.producto_id, granja=pedido.granja
+        )
+        if detalle.cantidad <= 0:
+            raise ValueError("La cantidad de cada producto debe ser mayor que cero.")
+        if producto.stock < detalle.cantidad:
+            raise ValueError(
+                f"Stock insuficiente para '{producto.nombre}'. "
+                f"Disponible: {producto.stock}, solicitado: {detalle.cantidad}."
+            )
+        Producto.objects.filter(pk=producto.pk).update(stock=F("stock") - detalle.cantidad)
+        MovimientoStock.objects.create(
+            granja=pedido.granja, almacen=almacen, producto=producto,
+            tipo="salida", motivo="venta", cantidad=detalle.cantidad,
+            referencia=f"Pedido #{pedido.pk}",
+        )
+
+
+def _almacen_para(granja) -> Almacen:
+    almacen = Almacen.objects.filter(granja=granja, activo=True).order_by("id").first()
+    if almacen is None:
+        almacen = Almacen.objects.create(granja=granja, nombre="Principal")
+    return almacen
+
+
+def _registrar_movimiento_stock(
+    granja, tipo: str, motivo: str, cantidad, *,
+    producto=None, insumo=None, referencia: str = "",
+) -> MovimientoStock:
+    return MovimientoStock.objects.create(
+        granja=granja, almacen=_almacen_para(granja),
+        producto=producto, insumo=insumo,
+        tipo=tipo, motivo=motivo, cantidad=cantidad,
+        referencia=(referencia or "")[:100],
+    )
+
+
+def _auditar(
+    info: Optional[Info] = None, *, accion: str, modelo: str,
+    objeto_id="", detalle=None, granja=None, usuario=None, usuario_texto=None,
+) -> None:
+    """Registra una acción en la auditoría sin romper la operación principal."""
+    if usuario is None and info is not None:
+        try:
+            usuario = usuario_desde_request(info.context.request)
+        except Exception:
+            usuario = None
+    if granja is None and usuario is not None:
+        granja = getattr(usuario, "granja", None)
+    texto = usuario_texto or getattr(usuario, "username", "") or "sistema"
+    try:
+        Auditoria.objects.create(
+            granja=granja, usuario=usuario, usuario_texto=str(texto)[:100],
+            accion=accion, modelo=str(modelo)[:60],
+            objeto_id=str(objeto_id or "")[:40], detalle=detalle or {},
+        )
+    except Exception:
+        pass
 
 
 def _digitos(valor: str) -> str:
@@ -307,7 +407,7 @@ FORMATOS_IMAGEN_HERO = (
 )
 
 
-def _preparar_imagen_hero(archivo) -> ContentFile:
+def _preparar_imagen(archivo, prefijo: str) -> ContentFile:
     if not hasattr(archivo, "read"):
         raise ValueError("El archivo enviado no es una imagen válida.")
     try:
@@ -333,7 +433,11 @@ def _preparar_imagen_hero(archivo) -> ContentFile:
             break
     if formato is None:
         raise ValueError("Formato no admitido. Usa una imagen JPG, PNG o WebP.")
-    return ContentFile(contenido, name=f"hero-{uuid4().hex}.{formato}")
+    return ContentFile(contenido, name=f"{prefijo}-{uuid4().hex}.{formato}")
+
+
+def _preparar_imagen_hero(archivo) -> ContentFile:
+    return _preparar_imagen(archivo, "hero")
 
 
 def _validar_url_imagen_hero(valor: str) -> Optional[str]:
@@ -354,6 +458,92 @@ def _validar_url_imagen_hero(valor: str) -> Optional[str]:
 # ============================================================
 @strawberry.type
 class Query:
+
+    # ---- STOCK / KARDEX ----
+    @strawberry.field
+    def movimientos_stock(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        tipo: Optional[str] = None,
+        motivo: Optional[str] = None,
+        producto_id: Optional[strawberry.ID] = None,
+        insumo_id: Optional[strawberry.ID] = None,
+        desde: Optional[date] = None,
+        hasta: Optional[date] = None,
+    ) -> List[MovimientoStockType]:
+        requerir_rol(
+            info,
+            ["superadmin", "admin_granja", "encargado_almacen", "encargado_produccion"],
+        )
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        qs = MovimientoStock.objects.filter(granja=granja).select_related(
+            "producto", "insumo", "almacen"
+        )
+        if tipo:
+            qs = qs.filter(tipo=tipo)
+        if motivo:
+            qs = qs.filter(motivo=motivo)
+        if producto_id:
+            qs = qs.filter(producto_id=producto_id)
+        if insumo_id:
+            qs = qs.filter(insumo_id=insumo_id)
+        if desde:
+            qs = qs.filter(creado_en__date__gte=desde)
+        if hasta:
+            qs = qs.filter(creado_en__date__lte=hasta)
+        return list(qs[:500])
+
+    # ---- AUDITORÍA ----
+    @strawberry.field
+    def auditoria(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        usuario_id: Optional[strawberry.ID] = None,
+        modelo: Optional[str] = None,
+        accion: Optional[str] = None,
+        busqueda: Optional[str] = None,
+        desde: Optional[date] = None,
+        hasta: Optional[date] = None,
+        limite: int = 50,
+        offset: int = 0,
+    ) -> AuditoriaResultadoType:
+        user = requerir_rol(info, ["superadmin", "admin_granja"])
+        qs = Auditoria.objects.select_related("granja", "usuario").all()
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            qs = qs.filter(granja_id=granja_id)
+        elif not user.es_superadmin:
+            if not user.granja_id:
+                raise ValueError("Tu usuario no tiene una granja asignada.")
+            qs = qs.filter(granja_id=user.granja_id)
+        if usuario_id:
+            qs = qs.filter(usuario_id=usuario_id)
+        if modelo:
+            qs = qs.filter(modelo__iexact=modelo.strip())
+        if accion:
+            qs = qs.filter(accion=accion.strip())
+        if busqueda:
+            termino = busqueda.strip()
+            qs = qs.filter(
+                Q(usuario_texto__icontains=termino)
+                | Q(modelo__icontains=termino)
+                | Q(objeto_id__icontains=termino)
+            )
+        if desde:
+            qs = qs.filter(creado_en__date__gte=desde)
+        if hasta:
+            qs = qs.filter(creado_en__date__lte=hasta)
+        limite = max(1, min(int(limite or 50), 200))
+        offset = max(0, int(offset or 0))
+        total = qs.count()
+        items = list(qs.order_by("-creado_en", "-id")[offset:offset + limite])
+        return AuditoriaResultadoType(total=total, items=items)
 
     # ---- MÓDULOS ----
     @strawberry.field
@@ -407,6 +597,7 @@ class Query:
         self, info: Info,
         busqueda: Optional[str] = None,
         granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
+        incluir_inactivos: bool = False,
     ) -> List[ClienteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         
@@ -419,6 +610,8 @@ class Query:
             granja = _granja_por_defecto(info)
         
         qs = Cliente.objects.filter(granja=granja)
+        if not incluir_inactivos:
+            qs = qs.filter(activo=True)
         if busqueda:
             qs = qs.filter(
                 Q(nombres__icontains=busqueda) |
@@ -510,11 +703,9 @@ class Query:
     ) -> List[LoteType]:
         """Lotes de un galpón específico (pertenece a la granja del usuario)."""
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion", "encargado_sanidad"])
-        granja = _granja_por_defecto(info)
-
-        # Validar que el galpón pertenezca a la granja del usuario
-        galpon = Galpon.objects.filter(pk=galpon_id, granja=granja).first()
-        if not galpon:
+        user = usuario_desde_request(info.context.request)
+        galpon = Galpon.objects.filter(pk=galpon_id).first()
+        if not galpon or (not user.es_superadmin and user.granja_id != galpon.granja_id):
             raise ValueError("Galpón no encontrado en tu granja.")
 
         qs = Lote.objects.filter(galpon=galpon).select_related("galpon")
@@ -600,8 +791,15 @@ class Query:
 
     @strawberry.field
     def galpon(self, info: Info, id: strawberry.ID) -> Optional[GalponType]:
-        granja = _granja_por_defecto(info)
-        return Galpon.objects.filter(pk=id, granja=granja).first()
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        galpon = Galpon.objects.filter(pk=id).first()
+        if not galpon:
+            return None
+        if not user.es_superadmin and user.granja_id != galpon.granja_id:
+            return None
+        return galpon
 
     # ---- LOTES ----
     @strawberry.field
@@ -736,24 +934,39 @@ class Query:
         solo_activos: bool = False,
         granja_id: Optional[strawberry.ID] = None,
     ) -> List[ProductoType]:
+        user = usuario_desde_request(info.context.request)
         if granja_id:
             granja = Granja.objects.filter(pk=granja_id, activo=True).first()
             if not granja:
                 raise ValueError("Granja no encontrada o inactiva.")
+            if user:
+                requerir_acceso_granja(info, granja.pk)
         else:
             granja = _granja_por_defecto(info)
         qs = Producto.objects.filter(granja=granja)
-        if solo_activos:
+        # Sin acceso a la granja (p. ej. portal público) solo se exponen activos.
+        tiene_acceso = bool(
+            user and (user.es_superadmin or str(user.granja_id) == str(granja.pk))
+        )
+        if solo_activos or not tiene_acceso:
             qs = qs.filter(activo=True)
         return list(qs)
 
     @strawberry.field
     def producto(self, info: Info, id: strawberry.ID) -> Optional[ProductoType]:
-        try:
-            granja = _granja_por_defecto(info)
-            return Producto.objects.filter(pk=id, granja=granja).first()
-        except ValueError:
-            return Producto.objects.filter(pk=id, activo=True).first()
+        user = usuario_desde_request(info.context.request)
+        producto = Producto.objects.select_related("granja").filter(pk=id).first()
+        if not producto:
+            return None
+        if user and (user.es_superadmin or str(user.granja_id) == str(producto.granja_id)):
+            return producto
+        if user:
+            # Un staff autenticado no debe utilizar el acceso público para cruzar granjas.
+            return None
+        # Visitantes: solo producto activo de una granja activa (catálogo público).
+        if producto.activo and producto.granja.activo:
+            return producto
+        return None
 
     # ---- TARIFAS ----
     @strawberry.field
@@ -824,6 +1037,7 @@ class Query:
     # ---- PROVEEDORES / COMPRAS ----
     @strawberry.field
     def proveedores(self, info: Info) -> List[ProveedorType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
         return list(Proveedor.objects.filter(granja=granja))
 
@@ -832,6 +1046,7 @@ class Query:
       self, info: Info,
       granja_id: Optional[strawberry.ID] = None,  # ✅ NUEVO
     ) -> List[CompraCompletaType]:
+      requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
       user = usuario_desde_request(info.context.request)
       if not user:
          raise ValueError("No autenticado.")
@@ -841,7 +1056,7 @@ class Query:
           qs = Compra.objects.all()
       else:
           qs = Compra.objects.filter(granja=user.granja)
-      return list(qs.prefetch_related("detalles__insumo"))
+      return list(qs.prefetch_related("detalles__insumo", "detalles__producto"))
 
     # ---- PEDIDOS ----
     @strawberry.field
@@ -852,6 +1067,7 @@ class Query:
         cliente_id: Optional[strawberry.ID] = None,
         granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
     ) -> List[PedidoCompletoType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         user = usuario_desde_request(info.context.request)
         if not user:
             raise ValueError("No autenticado.")
@@ -884,6 +1100,7 @@ class Query:
         fecha_desde: Optional[date] = None,
         fecha_hasta: Optional[date] = None,
     ) -> List[VentaCompletaType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         user = usuario_desde_request(info.context.request)
         if not user:
             raise ValueError("No autenticado.")
@@ -906,9 +1123,36 @@ class Query:
         return list(qs.order_by("-fecha", "-id"))
 
     @strawberry.field
+    def saldo_venta(self, info: Info, venta_id: strawberry.ID) -> SaldoVentaType:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
+        granja = _granja_por_defecto(info)
+        venta = Venta.objects.filter(pk=venta_id, granja=granja).first()
+        if not venta:
+            raise ValueError("Venta no encontrada.")
+        if venta.estado == "anulada":
+            raise ValueError("La venta está anulada y no tiene saldo cobrable.")
+        pagado = PagoVenta.objects.filter(venta=venta).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        return SaldoVentaType(
+            venta_id=venta.pk, monto_total=venta.monto_total,
+            monto_pagado=pagado, saldo=max(venta.monto_total - pagado, Decimal("0")),
+        )
+
+    @strawberry.field
+    def pagos_venta(self, info: Info, venta_id: strawberry.ID) -> List["PagoVentaType"]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
+        granja = _granja_por_defecto(info)
+        if not Venta.objects.filter(pk=venta_id, granja=granja).exists():
+            raise ValueError("Venta no encontrada.")
+        return [
+            PagoVentaType(id=p.pk, fecha=p.fecha, monto=p.monto, metodo=p.metodo)
+            for p in PagoVenta.objects.filter(venta_id=venta_id).order_by("fecha", "id")
+        ]
+
+    @strawberry.field
     def historial_cliente(
         self, info: Info, cliente_id: strawberry.ID
     ) -> List[PedidoCompletoType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
         return list(
             Pedido.objects.filter(cliente_id=cliente_id, granja=granja)
@@ -1156,8 +1400,7 @@ class Query:
         _verificar_modulo(info, "sanidad")
         granja = _granja_por_defecto(info)
         qs = Insumo.objects.filter(granja=granja, tipo="vacuna")
-        if solo_activas:
-            qs = qs.filter(activo=True)  # si tienes campo activo
+        # Insumo no tiene campo 'activo'; 'solo_activas' se mantiene por compatibilidad.
         return list(qs)
 
     @strawberry.field
@@ -1708,11 +1951,10 @@ class Mutation:
         config, _ = ConfiguracionGranja.objects.get_or_create(granja=granja)
         config.modulos_activos = modulos
         config.save()
-        user = usuario_desde_request(info.context.request)
-        Auditoria.objects.create(
-            granja=granja, usuario=user, usuario_texto=user.username,
-            accion="editar", modelo="ConfiguracionGranja",
-            objeto_id=str(config.id), detalle={"modulos": config.modulos_activos},
+        _auditar(
+            info, accion="editar", modelo="ConfiguracionGranja",
+            objeto_id=config.pk, detalle={"modulos": config.modulos_activos},
+            granja=granja,
         )
         return config
 
@@ -1727,11 +1969,15 @@ class Mutation:
         config, _ = ConfiguracionGranja.objects.get_or_create(granja=granja)
         config.modulos_activos = modulos
         config.save()
+        _auditar(
+            info, accion="editar", modelo="ConfiguracionGranja",
+            objeto_id=config.pk, detalle={"modulos": modulos}, granja=granja,
+        )
         return config
 
     # ---- AUTENTICACIÓN ----
     @strawberry.mutation
-    def login(self, username: str, password: str) -> LoginPayload:
+    def login(self, info: Info, username: str, password: str) -> LoginPayload:
         from django.contrib.auth import authenticate
         user = authenticate(username=username, password=password)
         if user is None or not user.is_active:
@@ -1740,8 +1986,23 @@ class Mutation:
             raise ValueError("Tu usuario está desactivado. Contacta al administrador.")
         if user.granja_id and user.granja and not user.granja.activo:
             raise ValueError("La granja asociada a tu usuario está suspendida.")
+        _auditar(
+            info, accion="login", modelo="Usuario", objeto_id=user.pk,
+            detalle={"username": user.username}, granja=user.granja, usuario=user,
+        )
         tokens = generar_tokens(user)
         return LoginPayload(access=tokens["access"], refresh=tokens["refresh"], usuario=user)
+
+    @strawberry.mutation
+    def logout(self, info: Info) -> bool:
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            return False
+        _auditar(
+            info, accion="logout", modelo="Usuario", objeto_id=user.pk,
+            detalle={"username": user.username}, granja=user.granja, usuario=user,
+        )
+        return True
 
     @strawberry.mutation
     def refresh_token(self, refresh: str) -> LoginPayload:
@@ -1823,6 +2084,14 @@ class Mutation:
             if rol and rol.codigo != Rol.SUPERADMIN:
                 objetivo.roles.set([rol])
         objetivo.save()
+        _auditar(
+            info, accion="editar", modelo="Usuario", objeto_id=objetivo.pk,
+            detalle={
+                "username": objetivo.username,
+                "activo": objetivo.activo,
+            },
+            granja=objetivo.granja,
+        )
         return objetivo
 
     @strawberry.mutation
@@ -1833,12 +2102,18 @@ class Mutation:
             return False
         if objetivo.pk == user.pk:
             raise ValueError("No puedes eliminar tu propia cuenta.")
+        username = objetivo.username
+        granja = objetivo.granja
         objetivo.delete()
+        _auditar(
+            info, accion="eliminar", modelo="Usuario", objeto_id=id,
+            detalle={"username": username}, granja=granja,
+        )
         return True
 
     # ---- AUTENTICACIÓN DE CLIENTES ----
     @strawberry.mutation
-    def login_cliente(self, email: str, password: str) -> LoginClientePayload:
+    def login_cliente(self, info: Info, email: str, password: str) -> LoginClientePayload:
         clientes = Cliente.objects.filter(
             email__iexact=email.strip(), activo=True, puede_loguearse=True
         ).select_related("granja").order_by("id")
@@ -1850,6 +2125,11 @@ class Mutation:
             raise ValueError("Correo o contraseña inválidos.")
         if cliente.granja and not cliente.granja.activo:
             raise ValueError("El portal de esta granja está temporalmente suspendido.")
+        _auditar(
+            info, accion="login", modelo="Cliente", objeto_id=cliente.pk,
+            detalle={"email": cliente.email}, granja=cliente.granja,
+            usuario_texto=cliente.email,
+        )
         tokens = _tokens_cliente(cliente)
         return LoginClientePayload(access=tokens["access"], refresh=tokens["refresh"], cliente=cliente)
 
@@ -1986,21 +2266,34 @@ class Mutation:
         if not huevos and not abono:
             raise ValueError("Agrega al menos un producto al pedido.")
 
-        cliente = _cliente_desde_request(info.context.request)
-        if cliente:
-            granja = cliente.granja
+        cliente_autenticado = _cliente_desde_request(info.context.request)
+        if cliente_autenticado:
+            granja = cliente_autenticado.granja
             if granja_id and str(granja.pk) != str(granja_id):
                 raise ValueError("Solo puedes pedir productos de tu granja.")
+            if not granja.activo:
+                raise ValueError("Esta granja no está recibiendo pedidos por el momento.")
         else:
             if not granja_id or not all([nombres, apellidos, dni, telefono]):
                 raise ValueError("Inicia sesión o completa tus datos de contacto.")
             granja = Granja.objects.filter(pk=granja_id, activo=True).first()
             if not granja:
                 raise ValueError("La granja seleccionada no está disponible.")
-            cliente = Cliente.objects.filter(granja=granja, dni=dni.strip()).first()
-            if cliente and (cliente.telefono != telefono.strip() or not cliente.activo):
-                raise ValueError("Revisa tus datos de contacto o inicia sesión.")
-            if not cliente:
+            existente = Cliente.objects.filter(granja=granja, dni=dni.strip()).first()
+            if existente:
+                raise ValueError(
+                    "Ya existe una cuenta con ese DNI en esta granja. "
+                    "Inicia sesión o activa tu cuenta para pedir a tu nombre."
+                )
+
+        fecha_pedido = timezone.localdate()
+        pedido = None
+        venta_abono = None
+        total = Decimal("0")
+        with transaction.atomic():
+            if cliente_autenticado:
+                cliente = cliente_autenticado
+            else:
                 cliente = Cliente.objects.create(
                     granja=granja, nombres=nombres.strip(), apellidos=apellidos.strip(),
                     dni=dni.strip(), telefono=telefono.strip(),
@@ -2008,14 +2301,6 @@ class Mutation:
                     direccion=(direccion or "").strip(), activo=True,
                 )
 
-        if not granja.activo:
-            raise ValueError("Esta granja no está recibiendo pedidos por el momento.")
-
-        fecha_pedido = timezone.localdate()
-        pedido = None
-        venta_abono = None
-        total = Decimal("0")
-        with transaction.atomic():
             if huevos:
                 pedido = Pedido.objects.create(
                     granja=granja, cliente=cliente, fecha_pedido=fecha_pedido,
@@ -2066,14 +2351,18 @@ class Mutation:
     def crear_cliente(
         self, info: Info, nombres: str, apellidos: str, dni: str, telefono: str,
         email: Optional[str] = None, direccion: str = "",
+        razon_social: str = "", nit: str = "", tipo_cliente: str = "persona",
     ) -> ClienteType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
+        if tipo_cliente not in dict(Cliente.TIPOS_CLIENTE):
+            raise ValueError("Tipo de cliente inválido.")
         if Cliente.objects.filter(granja=granja, dni=dni).exists():
             raise ValueError("Ya existe un cliente con ese DNI en esta granja.")
         return Cliente.objects.create(
             granja=granja, nombres=nombres, apellidos=apellidos, dni=dni,
             telefono=telefono, email=email, direccion=direccion,
+            razon_social=razon_social, nit=nit, tipo_cliente=tipo_cliente,
         )
 
     @strawberry.mutation
@@ -2112,15 +2401,20 @@ class Mutation:
         nombres: Optional[str] = None, apellidos: Optional[str] = None,
         telefono: Optional[str] = None, email: Optional[str] = None,
         direccion: Optional[str] = None,
+        razon_social: Optional[str] = None, nit: Optional[str] = None,
+        tipo_cliente: Optional[str] = None,
     ) -> Optional[ClienteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
         cliente = Cliente.objects.filter(pk=id, granja=granja).first()
         if not cliente:
             return None
+        if tipo_cliente is not None and tipo_cliente not in dict(Cliente.TIPOS_CLIENTE):
+            raise ValueError("Tipo de cliente inválido.")
         for campo, valor in [
             ("nombres", nombres), ("apellidos", apellidos),
             ("telefono", telefono), ("email", email), ("direccion", direccion),
+            ("razon_social", razon_social), ("nit", nit), ("tipo_cliente", tipo_cliente),
         ]:
             if valor is not None:
                 setattr(cliente, campo, valor)
@@ -2131,8 +2425,16 @@ class Mutation:
     def eliminar_cliente(self, info: Info, id: strawberry.ID) -> bool:
         requerir_rol(info, ["superadmin", "admin_granja"])
         granja = _granja_por_defecto(info)
-        eliminado, _ = Cliente.objects.filter(pk=id, granja=granja).delete()
-        return eliminado > 0
+        cliente = Cliente.objects.filter(pk=id, granja=granja).first()
+        if not cliente:
+            return False
+        try:
+            cliente.delete()
+        except ProtectedError:
+            cliente.activo = False
+            cliente.puede_loguearse = False
+            cliente.save(update_fields=["activo", "puede_loguearse"])
+        return True
 
     # ---- GRANJAS ----
     @strawberry.mutation
@@ -2206,6 +2508,7 @@ class Mutation:
         self, info: Info, granja_id: strawberry.ID, codigo: str, capacidad_aves: int
     ) -> GalponType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
+        requerir_acceso_granja(info, granja_id)
         granja = Granja.objects.filter(pk=granja_id).first()
         if not granja:
             raise ValueError("La granja no existe.")
@@ -2224,6 +2527,7 @@ class Mutation:
     ) -> LoteType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
         granja, galpon = _granja_de_galpon(galpon_id)
+        requerir_acceso_granja(info, granja.pk)
         etapas_validas = {e[0] for e in Lote.ETAPAS}
         if etapa not in etapas_validas:
             raise ValueError(f"Etapa inválida: {etapa}")
@@ -2368,7 +2672,10 @@ class Mutation:
             raise ValueError("Insumo no encontrado.")
         if insumo.tipo != "alimento":
             raise ValueError("Solo puedes registrar consumo de insumos de tipo 'alimento'.")
+        if cantidad is None or cantidad <= 0:
+            raise ValueError("La cantidad consumida debe ser mayor que cero.")
         with transaction.atomic():
+            insumo = Insumo.objects.select_for_update().get(pk=insumo.pk)
             consumo = ConsumoInsumo.objects.select_for_update().filter(
                 lote=lote, insumo=insumo, fecha=fecha
             ).first()
@@ -2381,6 +2688,11 @@ class Mutation:
                 consumo.save(update_fields=["cantidad", "observaciones"])
                 if diferencia != 0:
                     Insumo.objects.filter(pk=insumo.pk).update(stock=F("stock") - diferencia)
+                    _registrar_movimiento_stock(
+                        granja, "entrada" if diferencia < 0 else "salida", "consumo",
+                        abs(diferencia), insumo=insumo,
+                        referencia=f"Consumo lote {lote.codigo} ({fecha})",
+                    )
             else:
                 if insumo.stock < cantidad:
                     raise ValueError(f"Stock insuficiente de '{insumo.nombre}'.")
@@ -2389,6 +2701,10 @@ class Mutation:
                     cantidad=cantidad, observaciones=observaciones,
                 )
                 Insumo.objects.filter(pk=insumo.pk).update(stock=F("stock") - cantidad)
+                _registrar_movimiento_stock(
+                    granja, "salida", "consumo", cantidad, insumo=insumo,
+                    referencia=f"Consumo lote {lote.codigo} ({fecha})",
+                )
         return consumo
 
     @strawberry.mutation
@@ -2402,6 +2718,10 @@ class Mutation:
             if not consumo:
                 return False
             Insumo.objects.filter(pk=consumo.insumo_id).update(stock=F("stock") + consumo.cantidad)
+            _registrar_movimiento_stock(
+                granja, "entrada", "devolucion", consumo.cantidad,
+                insumo=consumo.insumo, referencia=f"Reverso consumo #{consumo.pk}",
+            )
             consumo.delete()
         return True
 
@@ -2449,6 +2769,13 @@ class Mutation:
         if not lote:
             raise ValueError("Lote no encontrado.")
         with transaction.atomic():
+            existente = Produccion.objects.select_for_update().filter(
+                lote=lote, fecha=fecha
+            ).first()
+            anteriores = (
+                existente.huevos_primera, existente.huevos_segunda,
+                existente.huevos_tercera, existente.huevos_descartados,
+            ) if existente else (0, 0, 0, 0)
             produccion, created = Produccion.objects.update_or_create(
                 lote=lote, fecha=fecha,
                 defaults={
@@ -2459,28 +2786,39 @@ class Mutation:
                     "huevos_descartados": huevos_descartados,
                 },
             )
-            if created:
-                def sumar_stock(calidad, cantidad_huevos):
-                    if cantidad_huevos <= 0:
-                        return
-                    productos = Producto.objects.filter(
-                        granja=lote.granja, tipo="huevo", calidad=calidad, activo=True
-                    )
-                    for prod in productos:
-                        if prod.presentacion == "maple_30":
-                            unidades = Decimal(cantidad_huevos) / Decimal("30")
-                        elif prod.presentacion == "caja_360":
-                            unidades = Decimal(cantidad_huevos) / Decimal("360")
-                        elif prod.presentacion == "bandeja_12":
-                            unidades = Decimal(cantidad_huevos) / Decimal("12")
-                        else:
-                            unidades = Decimal(cantidad_huevos)
-                        prod.stock += unidades
-                        prod.save(update_fields=["stock"])
 
-                sumar_stock("primera", huevos_primera)
-                sumar_stock("segunda", huevos_segunda)
-                sumar_stock("tercera", huevos_tercera)
+            def aplicar_stock(calidad, delta_huevos):
+                if delta_huevos == 0:
+                    return
+                productos = Producto.objects.select_for_update().filter(
+                    granja=lote.granja, tipo="huevo", calidad=calidad, activo=True
+                )
+                for prod in productos:
+                    if prod.presentacion == "maple_30":
+                        unidades = Decimal(delta_huevos) / Decimal("30")
+                    elif prod.presentacion == "caja_360":
+                        unidades = Decimal(delta_huevos) / Decimal("360")
+                    elif prod.presentacion == "bandeja_12":
+                        unidades = Decimal(delta_huevos) / Decimal("12")
+                    else:
+                        unidades = Decimal(delta_huevos)
+                    if unidades == 0:
+                        continue
+                    if unidades < 0 and prod.stock + unidades < 0:
+                        raise ValueError(
+                            f"No se puede reducir la producción: stock insuficiente de '{prod.nombre}'."
+                        )
+                    Producto.objects.filter(pk=prod.pk).update(stock=F("stock") + unidades)
+                    _registrar_movimiento_stock(
+                        lote.granja,
+                        "entrada" if unidades > 0 else "salida",
+                        "produccion", abs(unidades), producto=prod,
+                        referencia=f"Producción {fecha} ({calidad})",
+                    )
+
+            aplicar_stock("primera", huevos_primera - anteriores[0])
+            aplicar_stock("segunda", huevos_segunda - anteriores[1])
+            aplicar_stock("tercera", huevos_tercera - anteriores[2])
         return produccion
 
     # ---- PRODUCTOS ----
@@ -2495,16 +2833,28 @@ class Mutation:
     ) -> ProductoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        producto = Producto.objects.create(
-            granja=granja, nombre=nombre, tipo=tipo,
-            presentacion=presentacion, calidad=calidad,
-            unidad_medida=unidad_medida,
-            precio_unitario=precio_unitario,
-            stock=stock, stock_minimo=stock_minimo,
+        archivo_imagen = _preparar_imagen(imagen, "producto") if imagen else None
+        with transaction.atomic():
+            producto = Producto.objects.create(
+                granja=granja, nombre=nombre, tipo=tipo,
+                presentacion=presentacion, calidad=calidad,
+                unidad_medida=unidad_medida,
+                precio_unitario=precio_unitario,
+                stock=stock, stock_minimo=stock_minimo,
+            )
+            if stock is not None and stock > 0:
+                _registrar_movimiento_stock(
+                    granja, "entrada", "ajuste_manual", stock,
+                    producto=producto, referencia="Stock inicial",
+                )
+            if archivo_imagen:
+                producto.imagen.save(archivo_imagen.name, archivo_imagen, save=False)
+                producto.save()
+        _auditar(
+            info, accion="crear", modelo="Producto", objeto_id=producto.pk,
+            detalle={"nombre": producto.nombre, "stock": str(producto.stock)},
+            granja=granja,
         )
-        if imagen:
-            producto.imagen.save(imagen.name, imagen.file, save=False)
-            producto.save()
         return producto
 
     @strawberry.mutation
@@ -2515,27 +2865,58 @@ class Mutation:
     ) -> Optional[ProductoType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        producto = Producto.objects.filter(pk=id, granja=granja).first()
-        if not producto:
-            return None
-        for campo, valor in [
-            ("precio_unitario", precio_unitario),
-            ("stock", stock),
-            ("stock_minimo", stock_minimo),
-            ("activo", activo),
-        ]:
-            if valor is not None:
-                setattr(producto, campo, valor)
-        if imagen:
-            producto.imagen.save(imagen.name, imagen.file, save=False)
-        producto.save()
+        with transaction.atomic():
+            producto = Producto.objects.select_for_update().filter(
+                pk=id, granja=granja
+            ).first()
+            if not producto:
+                return None
+            for campo, valor in [
+                ("precio_unitario", precio_unitario),
+                ("stock_minimo", stock_minimo),
+                ("activo", activo),
+            ]:
+                if valor is not None:
+                    setattr(producto, campo, valor)
+            if stock is not None:
+                if stock < 0:
+                    raise ValueError("El stock no puede ser negativo.")
+                diferencia = stock - producto.stock
+                if diferencia != 0:
+                    producto.stock = stock
+                    _registrar_movimiento_stock(
+                        granja, "ajuste", "ajuste_manual", abs(diferencia),
+                        producto=producto, referencia="Ajuste manual de producto",
+                    )
+            if imagen:
+                archivo_imagen = _preparar_imagen(imagen, "producto")
+                producto.imagen.save(archivo_imagen.name, archivo_imagen, save=False)
+            producto.save()
+        _auditar(
+            info, accion="editar", modelo="Producto", objeto_id=producto.pk,
+            detalle={
+                "stock": str(producto.stock),
+                "precio_unitario": str(producto.precio_unitario),
+                "activo": producto.activo,
+            },
+            granja=granja,
+        )
         return producto
 
     @strawberry.mutation
     def eliminar_producto(self, info: Info, id: strawberry.ID) -> bool:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
+        producto = Producto.objects.filter(pk=id, granja=granja).first()
+        if not producto:
+            return False
+        nombre = producto.nombre
         eliminado, _ = Producto.objects.filter(pk=id, granja=granja).delete()
+        if eliminado > 0:
+            _auditar(
+                info, accion="eliminar", modelo="Producto", objeto_id=id,
+                detalle={"nombre": nombre}, granja=granja,
+            )
         return eliminado > 0
 
     # ---- TARIFAS ----
@@ -2575,11 +2956,40 @@ class Mutation:
     ) -> InsumoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        return Insumo.objects.create(
-            granja=granja, nombre=nombre, tipo=tipo, presentacion=presentacion,
-            stock=stock, stock_minimo=stock_minimo,
-            precio_unitario=precio_unitario, fecha_vencimiento=fecha_vencimiento,
+        nombre = (nombre or "").strip()
+        if not nombre:
+            raise ValueError("El nombre del insumo es obligatorio.")
+        if len(nombre) > 120:
+            raise ValueError("El nombre no puede superar los 120 caracteres.")
+        if tipo not in {t[0] for t in Insumo.TIPOS}:
+            raise ValueError(f"Tipo de insumo inválido: {tipo}.")
+        stock = Decimal(stock or 0)
+        stock_minimo = Decimal(stock_minimo or 0)
+        precio_unitario = Decimal(precio_unitario or 0)
+        if stock < 0:
+            raise ValueError("El stock no puede ser negativo.")
+        if stock_minimo < 0:
+            raise ValueError("El stock mínimo no puede ser negativo.")
+        if precio_unitario < 0:
+            raise ValueError("El precio unitario no puede ser negativo.")
+        presentacion = (presentacion or "").strip()
+        with transaction.atomic():
+            insumo = Insumo.objects.create(
+                granja=granja, nombre=nombre, tipo=tipo, presentacion=presentacion,
+                stock=stock, stock_minimo=stock_minimo,
+                precio_unitario=precio_unitario, fecha_vencimiento=fecha_vencimiento,
+            )
+            if stock > 0:
+                _registrar_movimiento_stock(
+                    granja, "entrada", "ajuste_manual", stock,
+                    insumo=insumo, referencia="Stock inicial",
+                )
+        _auditar(
+            info, accion="crear", modelo="Insumo", objeto_id=insumo.pk,
+            detalle={"nombre": insumo.nombre, "stock": str(insumo.stock)},
+            granja=granja,
         )
+        return insumo
 
     @strawberry.mutation
     def actualizar_insumo(
@@ -2592,38 +3002,112 @@ class Mutation:
     ) -> Optional[InsumoType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        insumo = Insumo.objects.filter(pk=id, granja=granja).first()
-        if not insumo:
-            return None
-        for campo, valor in [
-            ("nombre", nombre), ("tipo", tipo), ("presentacion", presentacion),
-            ("stock", stock), ("stock_minimo", stock_minimo),
-            ("precio_unitario", precio_unitario), ("fecha_vencimiento", fecha_vencimiento),
-        ]:
-            if valor is not None:
-                setattr(insumo, campo, valor)
-        insumo.save()
+        if nombre is not None:
+            nombre = nombre.strip()
+            if not nombre:
+                raise ValueError("El nombre del insumo es obligatorio.")
+            if len(nombre) > 120:
+                raise ValueError("El nombre no puede superar los 120 caracteres.")
+        if tipo is not None and tipo not in {t[0] for t in Insumo.TIPOS}:
+            raise ValueError(f"Tipo de insumo inválido: {tipo}.")
+        if presentacion is not None:
+            presentacion = presentacion.strip()
+        if stock_minimo is not None and stock_minimo < 0:
+            raise ValueError("El stock mínimo no puede ser negativo.")
+        if precio_unitario is not None and precio_unitario < 0:
+            raise ValueError("El precio unitario no puede ser negativo.")
+        with transaction.atomic():
+            insumo = Insumo.objects.select_for_update().filter(
+                pk=id, granja=granja
+            ).first()
+            if not insumo:
+                return None
+            for campo, valor in [
+                ("nombre", nombre), ("tipo", tipo), ("presentacion", presentacion),
+                ("stock_minimo", stock_minimo),
+                ("precio_unitario", precio_unitario), ("fecha_vencimiento", fecha_vencimiento),
+            ]:
+                if valor is not None:
+                    setattr(insumo, campo, valor)
+            if stock is not None:
+                if stock < 0:
+                    raise ValueError("El stock no puede ser negativo.")
+                diferencia = stock - insumo.stock
+                if diferencia != 0:
+                    insumo.stock = stock
+                    _registrar_movimiento_stock(
+                        granja, "ajuste", "ajuste_manual", abs(diferencia),
+                        insumo=insumo, referencia="Ajuste manual de insumo",
+                    )
+            insumo.save()
+        _auditar(
+            info, accion="editar", modelo="Insumo", objeto_id=insumo.pk,
+            detalle={
+                "stock": str(insumo.stock),
+                "precio_unitario": str(insumo.precio_unitario),
+            },
+            granja=granja,
+        )
         return insumo
 
     @strawberry.mutation
     def eliminar_insumo(self, info: Info, id: strawberry.ID) -> bool:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        eliminado, _ = Insumo.objects.filter(pk=id, granja=granja).delete()
+        insumo = Insumo.objects.filter(pk=id, granja=granja).first()
+        if not insumo:
+            return False
+        nombre = insumo.nombre
+        try:
+            eliminado, _ = Insumo.objects.filter(pk=id, granja=granja).delete()
+        except ProtectedError:
+            raise ValueError(
+                "No se puede eliminar el insumo porque tiene compras, consumos "
+                "o movimientos de stock asociados."
+            )
+        if eliminado > 0:
+            _auditar(
+                info, accion="eliminar", modelo="Insumo", objeto_id=id,
+                detalle={"nombre": nombre}, granja=granja,
+            )
         return eliminado > 0
 
     # ---- PROVEEDORES / COMPRAS ----
     @strawberry.mutation
     def crear_proveedor(
-        self, info: Info, nombre: str, telefono: str = "", email: Optional[str] = None
+        self, info: Info, nombre: str, telefono: Optional[str] = None,
+        email: Optional[str] = None, contacto: Optional[str] = None,
     ) -> ProveedorType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         granja = _granja_por_defecto(info)
-        if Proveedor.objects.filter(granja=granja, nombre=nombre).exists():
+        nombre = (nombre or "").strip()
+        if not nombre:
+            raise ValueError("El nombre del proveedor es obligatorio.")
+        if len(nombre) > 150:
+            raise ValueError("El nombre no puede superar los 150 caracteres.")
+        telefono = (telefono or "").strip()
+        if len(telefono) > 20:
+            raise ValueError("El teléfono no puede superar los 20 caracteres.")
+        contacto = (contacto or "").strip()
+        if len(contacto) > 100:
+            raise ValueError("El contacto no puede superar los 100 caracteres.")
+        email = (email or "").strip() or None
+        if email:
+            try:
+                validate_email(email)
+            except ValidationError:
+                raise ValueError("El email del proveedor no es válido.")
+        if Proveedor.objects.filter(granja=granja, nombre__iexact=nombre).exists():
             raise ValueError("Ya existe un proveedor con ese nombre.")
-        return Proveedor.objects.create(
-            granja=granja, nombre=nombre, telefono=telefono, email=email
+        proveedor = Proveedor.objects.create(
+            granja=granja, nombre=nombre, telefono=telefono,
+            email=email, contacto=contacto,
         )
+        _auditar(
+            info, accion="crear", modelo="Proveedor", objeto_id=proveedor.pk,
+            detalle={"nombre": proveedor.nombre}, granja=granja,
+        )
+        return proveedor
 
     @strawberry.mutation
     def registrar_compra(
@@ -2637,34 +3121,117 @@ class Mutation:
             raise ValueError("Proveedor no encontrado en esta granja.")
         if not detalles:
             raise ValueError("La compra debe tener al menos un detalle.")
+        numero_factura = (numero_factura or "").strip()
+        if len(numero_factura) > 50:
+            raise ValueError("El número de factura no puede superar los 50 caracteres.")
+
+        agrupados: dict = {}
+        for d in detalles:
+            if bool(d.insumo_id) == bool(d.producto_id):
+                raise ValueError("Cada línea debe indicar exactamente un insumo o un producto.")
+            if d.cantidad is None or d.cantidad <= 0:
+                raise ValueError("Las cantidades deben ser mayores a cero.")
+            if d.precio_unitario is None or d.precio_unitario < 0:
+                raise ValueError("Los precios unitarios no pueden ser negativos.")
+            tipo = "insumo" if d.insumo_id else "producto"
+            articulo_id = d.insumo_id or d.producto_id
+            clave = (tipo, str(articulo_id))
+            actual = agrupados.get(clave)
+            if actual is None:
+                agrupados[clave] = {
+                    "tipo": tipo,
+                    "articulo_id": articulo_id,
+                    "cantidad": d.cantidad,
+                    "precio_unitario": d.precio_unitario,
+                }
+            else:
+                if actual["precio_unitario"] != d.precio_unitario:
+                    raise ValueError(
+                        "Un mismo artículo no puede tener precios distintos en la misma compra."
+                    )
+                actual["cantidad"] += d.cantidad
+
         with transaction.atomic():
             compra = Compra.objects.create(
                 granja=granja, proveedor=proveedor,
                 fecha=fecha, numero_factura=numero_factura, estado="recibida"
             )
-            almacen = Almacen.objects.filter(granja=granja).first()
-            for d in detalles:
-                insumo = Insumo.objects.select_for_update().filter(
-                    pk=d.insumo_id, granja=granja
+            for datos in agrupados.values():
+                modelo = Insumo if datos["tipo"] == "insumo" else Producto
+                articulo = modelo.objects.select_for_update().filter(
+                    pk=datos["articulo_id"], granja=granja
                 ).first()
-                if not insumo:
-                    raise ValueError(f"Insumo con ID {d.insumo_id} no encontrado.")
-                if d.cantidad <= 0:
-                    raise ValueError("Las cantidades deben ser mayores a cero.")
+                if not articulo:
+                    raise ValueError(f"Artículo con ID {datos['articulo_id']} no encontrado en esta granja.")
                 DetalleCompra.objects.create(
-                    compra=compra, insumo=insumo,
-                    cantidad=d.cantidad, precio_unitario=d.precio_unitario
+                    compra=compra,
+                    insumo=articulo if datos["tipo"] == "insumo" else None,
+                    producto=articulo if datos["tipo"] == "producto" else None,
+                    cantidad=datos["cantidad"], precio_unitario=datos["precio_unitario"],
                 )
-                # FIX: usar F() para evitar race conditions
-                Insumo.objects.filter(pk=insumo.pk).update(stock=F("stock") + d.cantidad)
-                if almacen:
-                    MovimientoStock.objects.create(
-                        granja=granja, almacen=almacen, insumo=insumo,
-                        tipo="entrada", motivo="compra", cantidad=d.cantidad,
-                        referencia=f"Compra #{compra.id}"
-                    )
+                # F() evita race conditions sobre el stock.
+                modelo.objects.filter(pk=articulo.pk).update(stock=F("stock") + datos["cantidad"])
+                _registrar_movimiento_stock(
+                    granja, "entrada", "compra", datos["cantidad"],
+                    insumo=articulo if datos["tipo"] == "insumo" else None,
+                    producto=articulo if datos["tipo"] == "producto" else None,
+                    referencia=f"Compra #{compra.id}",
+                )
             compra.recalcular_total()
-        return Compra.objects.prefetch_related("detalles__insumo").get(pk=compra.pk)
+        _auditar(
+            info, accion="crear", modelo="Compra", objeto_id=compra.pk,
+            detalle={
+                "proveedor": proveedor.nombre,
+                "total": str(compra.total),
+                "numero_factura": numero_factura,
+            },
+            granja=granja,
+        )
+        return (
+            Compra.objects.select_related("proveedor")
+            .prefetch_related("detalles__insumo", "detalles__producto").get(pk=compra.pk)
+        )
+
+    @strawberry.mutation
+    def anular_compra(self, info: Info, id: strawberry.ID) -> CompraCompletaType:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
+        granja = _granja_por_defecto(info)
+        with transaction.atomic():
+            compra = Compra.objects.select_for_update().filter(pk=id, granja=granja).first()
+            if not compra:
+                raise ValueError("Compra no encontrada en esta granja.")
+            if compra.estado == "anulada":
+                raise ValueError("La compra ya está anulada.")
+            if compra.estado != "recibida":
+                raise ValueError("Solo se puede anular una compra recibida.")
+            for detalle in compra.detalles.select_for_update().all():
+                articulo = detalle.insumo or detalle.producto
+                modelo = Insumo if detalle.insumo_id else Producto
+                articulo = modelo.objects.select_for_update().filter(pk=articulo.pk, granja=granja).first()
+                if not articulo:
+                    raise ValueError("No se encontró un artículo de la compra en esta granja.")
+                if articulo.stock < detalle.cantidad:
+                    raise ValueError(
+                        f"Stock insuficiente para revertir '{articulo.nombre}': "
+                        f"disponible {articulo.stock}, compra {detalle.cantidad}."
+                    )
+                modelo.objects.filter(pk=articulo.pk).update(stock=F("stock") - detalle.cantidad)
+                _registrar_movimiento_stock(
+                    granja, "salida", "anulacion_compra", detalle.cantidad,
+                    insumo=articulo if detalle.insumo_id else None,
+                    producto=articulo if detalle.producto_id else None,
+                    referencia=f"Anulación compra #{compra.pk}",
+                )
+            compra.estado = "anulada"
+            compra.save(update_fields=["estado"])
+        _auditar(
+            info, accion="anular", modelo="Compra", objeto_id=compra.pk,
+            detalle={"total": str(compra.total)}, granja=granja,
+        )
+        return (
+            Compra.objects.select_related("proveedor")
+            .prefetch_related("detalles__insumo", "detalles__producto").get(pk=compra.pk)
+        )
 
     # ---- PEDIDOS ----
     @strawberry.mutation
@@ -2685,11 +3252,13 @@ class Mutation:
                 fecha_pedido=fecha_pedido, estado="pendiente",
             )
             for d in detalles:
+                if d.cantidad is None or d.cantidad <= 0:
+                    raise ValueError("La cantidad de cada producto debe ser mayor que cero.")
                 producto = Producto.objects.select_for_update().filter(
-                    pk=d.producto_id, granja=granja
+                    pk=d.producto_id, granja=granja, activo=True
                 ).first()
                 if not producto:
-                    raise ValueError(f"Producto {d.producto_id} no encontrado en esta granja.")
+                    raise ValueError(f"Producto {d.producto_id} no encontrado o inactivo en esta granja.")
                 if producto.stock < d.cantidad:
                     raise ValueError(
                         f"Stock insuficiente para '{producto.nombre}'. "
@@ -2730,6 +3299,11 @@ class Mutation:
             raise ValueError("No puedes reactivar un pedido anulado.")
         if pedido.estado == "entregado" and estado != "entregado":
             raise ValueError("No puedes revertir un pedido ya entregado.")
+        if estado == "entregado" and pedido.estado != "entregado":
+            raise ValueError(
+                "Para marcar el pedido como entregado registra la venta "
+                "(registrar_venta) o usa el reparto; así se descuenta el stock."
+            )
         pedido.estado = estado
         pedido.save(update_fields=["estado"])
         return (
@@ -2766,6 +3340,10 @@ class Mutation:
     ) -> VentaCompletaType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
+        formas_pago_validas = {valor for valor, _ in Venta.FORMAS_PAGO}
+        if forma_pago not in formas_pago_validas:
+            raise ValueError("Forma de pago inválida.")
+        fecha_venta = fecha or timezone.now().date()
         with transaction.atomic():
             pedido = Pedido.objects.select_for_update().filter(
                 pk=pedido_id, granja=granja
@@ -2801,26 +3379,180 @@ class Mutation:
                                     f"alimento con '{med.medicamento.nombre}'. Faltan {dias_restantes} días "
                                     f"de retiro. No puedes vender hasta {fecha_limite.strftime('%d/%m/%Y')}."
                                 )
-            for d in detalles:
-                producto = Producto.objects.select_for_update().get(pk=d.producto_id)
-                if producto.stock < d.cantidad:
-                    raise ValueError(
-                        f"Stock insuficiente para '{producto.nombre}'. "
-                        f"Disponible: {producto.stock}, solicitado: {d.cantidad}."
-                    )
-                producto.stock -= d.cantidad
-                producto.save(update_fields=["stock"])
+            _descontar_stock_pedido(pedido, detalles)
             pedido.estado = "entregado"
-            pedido.save(update_fields=["estado"])
+            pedido.estado_entrega = "entregado"
+            pedido.save(update_fields=["estado", "estado_entrega"])
             venta = Venta.objects.create(
                 granja=pedido.granja, pedido=pedido,
-                fecha=fecha or timezone.now().date(),
+                fecha=fecha_venta,
                 monto_total=pedido.total, forma_pago=forma_pago,
+                estado="pendiente" if forma_pago == "credito" else "pagada",
             )
+            if forma_pago != "credito":
+                PagoVenta.objects.create(
+                    venta=venta, fecha=fecha_venta, monto=pedido.total,
+                    metodo=forma_pago,
+                )
+            if not Recibo.objects.filter(
+                granja=pedido.granja, tipo="venta",
+                numero=f"VENTA-{venta.pk}",
+            ).exists():
+                Recibo.objects.create(
+                    granja=pedido.granja, tipo="venta", numero=f"VENTA-{venta.pk}",
+                    fecha=fecha_venta,
+                    cliente_o_proveedor=f"{pedido.cliente.nombres} {pedido.cliente.apellidos}",
+                    detalle=[
+                        {"producto": d.producto.nombre, "cantidad": str(d.cantidad),
+                         "precio": str(d.precio_unitario), "subtotal": str(d.subtotal)}
+                        for d in detalles
+                    ],
+                    total=pedido.total, forma_pago=forma_pago,
+                )
+        _auditar(
+            info, accion="crear", modelo="Venta", objeto_id=venta.pk,
+            detalle={
+                "pedido": pedido.pk,
+                "total": str(venta.monto_total),
+                "forma_pago": forma_pago,
+            },
+            granja=granja,
+        )
         return (
             Venta.objects.select_related("pedido__cliente")
             .prefetch_related("pedido__detalles__producto").get(pk=venta.pk)
         )
+
+    @strawberry.mutation
+    def registrar_pago_venta(
+        self, info: Info, venta_id: strawberry.ID, monto: Decimal,
+        metodo: str, fecha: Optional[date] = None,
+    ) -> VentaCompletaType:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
+        granja = _granja_por_defecto(info)
+        if monto is None or monto <= 0:
+            raise ValueError("El monto del pago debe ser mayor que cero.")
+        if metodo not in {valor for valor, _ in Venta.FORMAS_PAGO} or metodo == "credito":
+            raise ValueError("Método de pago inválido.")
+        with transaction.atomic():
+            venta = Venta.objects.select_for_update().filter(
+                pk=venta_id, granja=granja
+            ).first()
+            if not venta:
+                raise ValueError("Venta no encontrada.")
+            if venta.estado == "anulada":
+                raise ValueError("No se puede pagar una venta anulada.")
+            pagos = list(PagoVenta.objects.select_for_update().filter(venta=venta))
+            pagado = sum((p.monto for p in pagos), Decimal("0"))
+            saldo = venta.monto_total - pagado
+            if monto > saldo:
+                raise ValueError(f"El pago supera el saldo pendiente de {saldo}.")
+            PagoVenta.objects.create(
+                venta=venta, fecha=fecha or timezone.now().date(), monto=monto, metodo=metodo
+            )
+            pagado += monto
+            venta.estado = "pagada" if pagado >= venta.monto_total else "parcial"
+            venta.save(update_fields=["estado"])
+        _auditar(
+            info, accion="crear", modelo="PagoVenta", objeto_id=venta.pk,
+            detalle={"venta": venta.pk, "monto": str(monto), "metodo": metodo},
+            granja=granja,
+        )
+        return Venta.objects.select_related("pedido__cliente").prefetch_related(
+            "pedido__detalles__producto"
+        ).get(pk=venta.pk)
+
+    @strawberry.mutation
+    def _anular_venta_impl(
+        self, info: Info, venta_id: strawberry.ID, motivo: str = "",
+    ) -> VentaCompletaType:
+        requerir_rol(info, ["superadmin", "admin_granja"])
+        granja = _granja_por_defecto(info)
+        with transaction.atomic():
+            venta = Venta.objects.select_for_update().select_related("pedido").filter(
+                pk=venta_id, granja=granja
+            ).first()
+            if not venta:
+                raise ValueError("Venta no encontrada.")
+            if venta.estado == "anulada":
+                raise ValueError("La venta ya está anulada.")
+            if venta.forma_pago == "credito" and not MovimientoStock.objects.filter(
+                granja=granja, tipo="salida", motivo="venta",
+                referencia=f"Pedido #{venta.pedido_id}",
+            ).exists():
+                raise ValueError(
+                    "No hay una salida de stock registrada para esta venta, por lo que no se puede anular automáticamente."
+                )
+            pedido = Pedido.objects.select_for_update().get(pk=venta.pedido_id)
+            detalles = list(pedido.detalles.all())
+            almacen = Almacen.objects.select_for_update().filter(
+                granja=granja, activo=True
+            ).order_by("id").first()
+            if almacen is None:
+                almacen = Almacen.objects.create(granja=granja, nombre="Principal")
+            for detalle in detalles:
+                salida_venta = MovimientoStock.objects.filter(
+                    granja=granja, producto_id=detalle.producto_id,
+                    tipo="salida", motivo="venta", referencia=f"Pedido #{pedido.pk}",
+                ).aggregate(total=Sum("cantidad"))["total"] or Decimal("0")
+                devuelto = MovimientoStock.objects.filter(
+                    granja=granja, producto_id=detalle.producto_id,
+                    tipo="entrada", motivo="devolucion",
+                    referencia=f"Anulación venta #{venta.pk}",
+                ).aggregate(total=Sum("cantidad"))["total"] or Decimal("0")
+                if salida_venta - devuelto < detalle.cantidad:
+                    raise ValueError(
+                        f"No se puede reintegrar '{detalle.producto_id}': no hay una salida de stock "
+                        "completa registrada para esta venta."
+                    )
+                producto = Producto.objects.select_for_update().get(
+                    pk=detalle.producto_id, granja=granja
+                )
+                Producto.objects.filter(pk=producto.pk).update(stock=F("stock") + detalle.cantidad)
+                MovimientoStock.objects.create(
+                    granja=granja, almacen=almacen, producto=producto,
+                    tipo="entrada", motivo="devolucion", cantidad=detalle.cantidad,
+                    referencia=f"Anulación venta #{venta.pk}",
+                )
+            PagoVenta.objects.filter(venta=venta).delete()
+            venta.estado = "anulada"
+            venta.save(update_fields=["estado"])
+            pedido.estado = "anulado"
+            pedido.estado_entrega = "pendiente"
+            pedido.save(update_fields=["estado", "estado_entrega"])
+            recibos = Recibo.objects.select_for_update().filter(
+                granja=granja, tipo="venta",
+            ).filter(
+                Q(numero=f"POS-{venta.fecha.year}-{str(venta.pk).zfill(5)}")
+                | Q(numero=f"VENTA-{venta.pk}")
+            )
+            for recibo in recibos:
+                recibo.forma_pago = "anulada"
+                recibo.observaciones = (
+                    (recibo.observaciones + "\n" if recibo.observaciones else "")
+                    + f"[ANULADO] {motivo or 'sin motivo'}"
+                )
+                recibo.save(update_fields=["forma_pago", "observaciones"])
+        _auditar(
+            info, accion="anular", modelo="Venta", objeto_id=venta.pk,
+            detalle={"motivo": motivo, "total": str(venta.monto_total)},
+            granja=granja,
+        )
+        return Venta.objects.select_related("pedido__cliente").prefetch_related(
+            "pedido__detalles__producto"
+        ).get(pk=venta.pk)
+
+    @strawberry.mutation
+    def devolucion_venta(
+        self, info: Info, venta_id: strawberry.ID, motivo: str = "",
+    ) -> VentaCompletaType:
+        return self._anular_venta_impl(info, venta_id, motivo)
+
+    @strawberry.mutation
+    def anular_venta(
+        self, info: Info, venta_id: strawberry.ID, motivo: str = "",
+    ) -> VentaCompletaType:
+        return self._anular_venta_impl(info, venta_id, motivo)
 
     @strawberry.mutation
     def crear_venta_pos(
@@ -2842,46 +3574,40 @@ class Mutation:
         """
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
-
         if not detalles:
             raise ValueError("Debes agregar al menos un producto.")
-
-        # --- Resolver cliente ---
-        if cliente_id:
-            cliente = Cliente.objects.filter(pk=cliente_id, granja=granja).first()
-            if not cliente:
-                raise ValueError("Cliente no encontrado.")
-        elif cliente_dni and cliente_nombre:
-            cliente_dni = cliente_dni.strip()
-            if Cliente.objects.filter(granja=granja, dni=cliente_dni).exists():
-                raise ValueError("Ya existe un cliente con ese DNI. Búscalo en la lista.")
-            cliente = Cliente.objects.create(
-                granja=granja,
-                nombres=cliente_nombre.strip(),
-                apellidos=(cliente_apellido or "").strip() or "S/A",
-                dni=cliente_dni,
-                telefono=(cliente_telefono or "").strip() or "000000",
-                direccion="",
-                activo=True,
-            )
-        else:
-            cliente, _ = Cliente.objects.get_or_create(
-                granja=granja,
-                dni="0",
-                defaults={
-                    "nombres": "Cliente",
-                    "apellidos": "POS",
-                    "telefono": "000000",
-                    "direccion": "Venta presencial",
-                    "activo": True,
-                },
-            )
+        if forma_pago not in {valor for valor, _ in Venta.FORMAS_PAGO}:
+            raise ValueError("Forma de pago inválida.")
 
         fecha_venta = fecha or timezone.now().date()
         total = Decimal("0")
         lineas_recibo = []
 
         with transaction.atomic():
+            if cliente_id:
+                cliente = Cliente.objects.select_for_update().filter(
+                    pk=cliente_id, granja=granja
+                ).first()
+                if not cliente:
+                    raise ValueError("Cliente no encontrado.")
+            elif cliente_dni and cliente_nombre:
+                cliente_dni = cliente_dni.strip()
+                if Cliente.objects.select_for_update().filter(
+                    granja=granja, dni=cliente_dni
+                ).exists():
+                    raise ValueError("Ya existe un cliente con ese DNI. Búscalo en la lista.")
+                cliente = Cliente.objects.create(
+                    granja=granja, nombres=cliente_nombre.strip(),
+                    apellidos=(cliente_apellido or "").strip() or "S/A",
+                    dni=cliente_dni, telefono=(cliente_telefono or "").strip() or "000000",
+                    direccion="", activo=True,
+                )
+            else:
+                cliente, _ = Cliente.objects.get_or_create(
+                    granja=granja, dni="0",
+                    defaults={"nombres": "Cliente", "apellidos": "POS",
+                              "telefono": "000000", "direccion": "Venta presencial", "activo": True},
+                )
             # 1. Crear pedido
             pedido = Pedido.objects.create(
                 granja=granja,
@@ -2890,33 +3616,40 @@ class Mutation:
                 estado="entregado",
             )
 
-            # 2. Crear detalles y descontar stock
+            # Agrupar duplicados antes de persistir, porque DetallePedido es único por producto.
+            cantidades = {}
             for linea in detalles:
+                cantidad = Decimal(linea.cantidad)
+                if cantidad <= 0:
+                    raise ValueError("La cantidad de cada producto debe ser mayor que cero.")
+                cantidades[linea.producto_id] = cantidades.get(linea.producto_id, Decimal("0")) + cantidad
+
+            # 2. Crear detalles y descontar stock
+            for producto_id, cantidad in cantidades.items():
                 producto = Producto.objects.select_for_update().filter(
-                    pk=linea.producto_id, granja=granja, activo=True
+                    pk=producto_id, granja=granja, activo=True
                 ).first()
                 if not producto:
                     raise ValueError("Producto no disponible.")
-                cantidad = Decimal(linea.cantidad)
-                if cantidad <= 0 or producto.stock < cantidad:
+                if producto.stock < cantidad:
                     raise ValueError(
                         f"Stock insuficiente de '{producto.nombre}'. "
                         f"Disponible: {producto.stock}, solicitado: {cantidad}."
                     )
-                precio = producto.precio_unitario
+                precio = _precio_producto_vigente(producto, fecha_venta)
                 detalle = DetallePedido.objects.create(
                     pedido=pedido, producto=producto,
                     cantidad=cantidad, precio_unitario=precio,
                 )
                 total += detalle.subtotal
-                producto.stock -= cantidad
-                producto.save(update_fields=["stock"])
                 lineas_recibo.append({
                     "producto": producto.nombre,
                     "cantidad": str(cantidad),
                     "precio": str(precio),
                     "subtotal": str(detalle.subtotal),
                 })
+
+            _descontar_stock_pedido(pedido, list(pedido.detalles.all()))
 
             # 3. Crear venta
             venta = Venta.objects.create(
@@ -2925,9 +3658,16 @@ class Mutation:
                 fecha=fecha_venta,
                 monto_total=total,
                 forma_pago=forma_pago,
+                estado="pendiente" if forma_pago == "credito" else "pagada",
             )
+            if forma_pago != "credito":
+                PagoVenta.objects.create(
+                    venta=venta, fecha=fecha_venta, monto=total, metodo=forma_pago
+                )
             pedido.total = total
-            pedido.save(update_fields=["total"])
+            pedido.estado = "entregado"
+            pedido.estado_entrega = "entregado"
+            pedido.save(update_fields=["total", "estado", "estado_entrega"])
 
             # 4. Crear recibo automático
             numero = f"POS-{fecha_venta.year}-{str(venta.pk).zfill(5)}"
@@ -2952,6 +3692,16 @@ class Mutation:
             .get(pk=venta.pk)
         )
         list(venta.pedido.detalles.all())  # materializa el queryset
+        _auditar(
+            info, accion="crear", modelo="Venta", objeto_id=venta.pk,
+            detalle={
+                "origen": "POS",
+                "pedido": venta.pedido_id,
+                "total": str(venta.monto_total),
+                "forma_pago": forma_pago,
+            },
+            granja=granja,
+        )
         return venta
 
     # ---- ABONO ----
@@ -3056,6 +3806,11 @@ class Mutation:
             config.save()
         if imagen_anterior and (not config.hero_imagen or imagen_anterior.name != config.hero_imagen.name):
             imagen_anterior.delete(save=False)
+        _auditar(
+            info, accion="editar", modelo="ConfiguracionTienda",
+            objeto_id=config.pk, detalle={"granja": config.granja.nombre},
+            granja=config.granja,
+        )
         return config
 
     # ============================================================
@@ -3211,14 +3966,14 @@ class Mutation:
         if not lote:
             raise ValueError("Lote no encontrado en esta granja.")
         insumo = Insumo.objects.filter(
-             pk=insumo_id, granja=granja, tipo="vacuna", activo=True
+            pk=insumo_id, granja=granja, tipo="vacuna"
         ).first()
         if not insumo:
-           raise ValueError("Vacuna no encontrada en el inventario.")
+            raise ValueError("Vacuna no encontrada en el inventario.")
         return PlanSanitario.objects.create(
-        lote=lote, insumo=insumo, fecha_programada=fecha_programada,
-        dosis=dosis, responsable=responsable, observaciones=observaciones,
-    )
+            lote=lote, insumo=insumo, fecha_programada=fecha_programada,
+            dosis=dosis, responsable=responsable, observaciones=observaciones,
+        )
 
     @strawberry.mutation
     def aplicar_vacuna(
@@ -4080,11 +4835,12 @@ class Mutation:
         granja = _granja_por_defecto(info)
         if cantidad_kg <= 0:
             raise ValueError("La cantidad debe ser mayor a cero.")
-        mp = MateriaPrima.objects.select_for_update().filter(pk=id, granja=granja).first()
-        if not mp:
-            raise ValueError("Materia prima no encontrada.")
-        mp.stock_kg += cantidad_kg
-        mp.save(update_fields=["stock_kg"])
+        with transaction.atomic():
+            mp = MateriaPrima.objects.select_for_update().filter(pk=id, granja=granja).first()
+            if not mp:
+                raise ValueError("Materia prima no encontrada.")
+            MateriaPrima.objects.filter(pk=mp.pk).update(stock_kg=F("stock_kg") + cantidad_kg)
+            mp.refresh_from_db()
         return mp
 
     @strawberry.mutation
@@ -4195,11 +4951,13 @@ class Mutation:
             if insumo_generado:
                 insumo_generado.stock += cantidad_kg
                 insumo_generado.save(update_fields=["stock"])
+                almacen = Almacen.objects.filter(granja=granja).first() or Almacen.objects.create(
+                    granja=granja, nombre="Almacén principal"
+                )
                 MovimientoStock.objects.create(
-                    granja=granja, insumo=insumo_generado, tipo="entrada",
-                    cantidad=cantidad_kg,
-                    motivo=f"Fabricación alimento: {formula.nombre}",
-                    fecha=fecha,
+                    granja=granja, almacen=almacen, insumo=insumo_generado,
+                    tipo="entrada", cantidad=cantidad_kg, motivo="produccion",
+                    referencia=f"Fabricación: {formula.nombre}"[:100],
                 )
 
         return ProduccionAlimento.objects.select_related(
@@ -4337,8 +5095,14 @@ class Mutation:
             raise ValueError("Parada no encontrada.")
         if parada.ruta.estado != "en_curso":
             raise ValueError("La ruta debe estar en curso para marcar entregas.")
-
         with transaction.atomic():
+            parada = ParadaRuta.objects.select_for_update().select_related(
+                "ruta", "pedido"
+            ).filter(pk=parada_id, ruta__granja=granja).first()
+            if not parada:
+                raise ValueError("Parada no encontrada.")
+            if entregado and Venta.objects.filter(pedido=parada.pedido).exists():
+                raise ValueError("Este pedido ya tiene una venta registrada; no puede cobrarse otra vez en reparto.")
             parada.estado = "entregado" if entregado else "fallido"
             parada.hora_entrega_real = timezone.now()
             parada.monto_cobrado = monto_cobrado
@@ -4347,14 +5111,24 @@ class Mutation:
             parada.save()
 
             if entregado:
+                if Venta.objects.filter(pedido=parada.pedido).exists():
+                    raise ValueError("Este pedido ya tiene una venta registrada; no puede cobrarse otra vez en reparto.")
                 parada.pedido.estado = "entregado"
-                parada.pedido.save(update_fields=["estado"])
-                if not Venta.objects.filter(pedido=parada.pedido).exists():
-                    Venta.objects.create(
-                        granja=granja, pedido=parada.pedido,
-                        fecha=timezone.now().date(),
-                        monto_total=parada.pedido.total,
-                        forma_pago="efectivo",
+                parada.pedido.estado_entrega = "entregado"
+                parada.pedido.save(update_fields=["estado", "estado_entrega"])
+                _descontar_stock_pedido(parada.pedido)
+                fecha_venta = timezone.now().date()
+                pagado = min(max(monto_cobrado, Decimal("0")), parada.pedido.total)
+                forma_pago = "efectivo" if pagado == parada.pedido.total else "credito"
+                venta = Venta.objects.create(
+                    granja=granja, pedido=parada.pedido,
+                    fecha=fecha_venta, monto_total=parada.pedido.total,
+                    forma_pago=forma_pago,
+                    estado="pagada" if pagado == parada.pedido.total else ("parcial" if pagado > 0 else "pendiente"),
+                )
+                if pagado > 0:
+                    PagoVenta.objects.create(
+                        venta=venta, fecha=fecha_venta, monto=pagado, metodo="efectivo",
                     )
 
         return parada

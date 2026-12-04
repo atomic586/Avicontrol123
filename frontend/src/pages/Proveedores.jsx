@@ -25,6 +25,7 @@ export default function Proveedores() {
           nombre: form.nombre,
           telefono: form.telefono || null,
           email: form.email || null,
+          contacto: form.contacto || null,
         },
       });
       setModalOpen(false);
@@ -80,6 +81,10 @@ export default function Proveedores() {
           <div>
             <label className="text-sm font-bold text-gray-700 mb-1 block">Nombre *</label>
             <input name="nombre" className="input-field" value={form.nombre} onChange={onChange} required />
+          </div>
+          <div>
+            <label className="text-sm font-bold text-gray-700 mb-1 block">Contacto</label>
+            <input name="contacto" className="input-field" value={form.contacto} onChange={onChange} />
           </div>
           <div>
             <label className="text-sm font-bold text-gray-700 mb-1 block">Teléfono</label>

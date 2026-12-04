@@ -79,7 +79,7 @@ export default function Compras() {
                 <tr>
                   <th className="text-left p-4 font-bold">ID</th>
                   <th className="text-left p-4 font-bold">Fecha</th>
-                  <th className="text-left p-4 font-bold">Proveedor ID</th>
+                  <th className="text-left p-4 font-bold">Proveedor</th>
                   <th className="text-left p-4 font-bold">Factura</th>
                   <th className="text-left p-4 font-bold">Estado</th>
                   <th className="text-right p-4 font-bold">Total</th>
@@ -93,7 +93,7 @@ export default function Compras() {
                     <tr key={c.id} className="border-t border-gray-100 hover:bg-brand-50/30">
                       <td className="p-4 font-bold text-dark">#{c.id}</td>
                       <td className="p-4 text-gray-600">{new Date(c.fecha).toLocaleDateString("es-BO")}</td>
-                      <td className="p-4 text-gray-600">{c.proveedorId}</td>
+                      <td className="p-4 text-gray-600">{c.proveedor?.nombre || c.proveedorId}</td>
                       <td className="p-4 text-gray-600">{c.numeroFactura || "—"}</td>
                       <td className="p-4"><span className="badge-success">{c.estado}</span></td>
                       <td className="p-4 text-right font-black text-brand-700">Bs. {parseFloat(c.total).toFixed(2)}</td>

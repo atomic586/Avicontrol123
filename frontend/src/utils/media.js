@@ -1,6 +1,8 @@
 const API_URL =
-  import.meta.env.VITE_API_URL?.replace(/\/graphql\/?$/, "").replace(/\/+$/, "") ||
-  "http://localhost:8000";
+  (import.meta.env.VITE_API_URL && import.meta.env.VITE_API_URL.trim())
+    ?.replace(/\/graphql\/?$/, "")
+    .replace(/\/+$/, "") ||
+  `${window.location.protocol}//${window.location.hostname}:8000`;
 
 /**
  * Convierte una ruta relativa (/media/...) en una URL absoluta

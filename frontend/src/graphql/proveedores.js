@@ -15,8 +15,8 @@ export const PROVEEDORES_QUERY = gql`
 `;
 
 export const CREAR_PROVEEDOR = gql`
-  mutation CrearProveedor($nombre: String!, $telefono: String, $email: String) {
-    crearProveedor(nombre: $nombre, telefono: $telefono, email: $email) {
+  mutation CrearProveedor($nombre: String!, $telefono: String, $email: String, $contacto: String) {
+    crearProveedor(nombre: $nombre, telefono: $telefono, email: $email, contacto: $contacto) {
       id
       nombre
     }

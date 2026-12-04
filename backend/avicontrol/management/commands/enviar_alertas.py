@@ -1,12 +1,12 @@
 from django.core.management.base import BaseCommand
 from django.core.mail import send_mail
 from django.utils import timezone
-from django.db.models import Sum, Q
+from django.db.models import Sum
 from datetime import timedelta
 
 from avicontrol.models import (
     Granja, ReglaNotificacion, Notificacion,
-    Produccion, MovimientoAve, Lote, AlertaSanitaria,
+    Produccion, MovimientoAve, Lote,
 )
 
 class Command(BaseCommand):
@@ -27,9 +27,10 @@ class Command(BaseCommand):
                     muertes = MovimientoAve.objects.filter(
                         lote__granja=granja, tipo="muerte", fecha=ayer
                     ).aggregate(t=Sum("cantidad"))["t"] or 0
-                    total_aves = Lote.objects.filter(
-                        granja=granja
-                    ).aggregate(t=Sum("aves_actuales"))["t"] or 1
+                    total_aves = sum(
+                        lote.aves_actuales or 0
+                        for lote in Lote.objects.filter(granja=granja)
+                    ) or 1
                     porcentaje = (muertes / total_aves) * 100
                     if porcentaje > float(regla.umbral):
                         alertas.append(

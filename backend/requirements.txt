@@ -6,10 +6,11 @@ djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
 graphql-core==3.3.1
 packaging==26.3
+Pillow==13.0.0
+psycopg[binary]==3.3.6
 psycopg2-binary==2.9.13
 PyJWT==2.15.1
-python-dateutil==4.0.0
-python-decouple==3.8
+python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 six==1.17.0
 sqlparse==0.6.1
@@ -17,4 +18,3 @@ strawberry-graphql==0.339.1
 strawberry-graphql-django==0.93.0
 typing_extensions==4.16.0
 tzdata==2026.6
-Pillow>=10.0.0

@@ -12,7 +12,7 @@ from strawberry.types import Info
 
 from avicontrol.models import (
     Usuario, Cliente, Granja, Galpon, Lote,
-    Produccion, Producto, Insumo, Pedido, DetallePedido, Venta,
+    Produccion, Producto, Insumo, Pedido, DetallePedido, Venta, PagoVenta,
     GeneracionAbono, ConfiguracionTienda,
     Proveedor, Compra, DetalleCompra, Almacen, MovimientoStock,
     Rol, Auditoria, MovimientoAve,
@@ -195,6 +195,9 @@ class ClienteType:
     telefono: str
     email: Optional[str]
     direccion: str
+    razon_social: str
+    nit: str
+    tipo_cliente: str
     activo: bool
     puede_loguearse: bool
     creado_en: datetime
@@ -427,6 +430,7 @@ class VentaType:
     fecha: date
     monto_total: Decimal
     forma_pago: str
+    estado: str
 
 
 @strawberry.type
@@ -437,6 +441,26 @@ class VentaCompletaType:
     fecha: date
     monto_total: Decimal
     forma_pago: str
+    estado: str
+
+    @strawberry.field
+    def saldo_pendiente(self) -> Decimal:
+        from django.db.models import Sum
+
+        pagado = PagoVenta.objects.filter(venta_id=self.id).aggregate(total=Sum("monto"))["total"] or Decimal("0")
+        return max(self.monto_total - pagado, Decimal("0"))
+
+    @strawberry.field
+    def pagos(self) -> List["PagoVentaType"]:
+        return list(self.pagos.all())
+
+
+@strawberry_django.type(PagoVenta)
+class PagoVentaType:
+    id: strawberry.ID
+    fecha: date
+    monto: Decimal
+    metodo: str
 
 
 # ============================================================
@@ -536,7 +560,8 @@ class ProveedorType:
 @strawberry_django.type(DetalleCompra)
 class DetalleCompraType:
     id: strawberry.ID
-    insumo: InsumoType
+    insumo: Optional[InsumoType]
+    producto: Optional[ProductoType]
     cantidad: Decimal
     precio_unitario: Decimal
     subtotal: Decimal
@@ -564,7 +589,9 @@ class MovimientoStockType:
     motivo: str
     cantidad: Decimal
     referencia: str
-    creado_en: str
+    creado_en: datetime
+    producto_id: Optional[strawberry.ID]
+    insumo_id: Optional[strawberry.ID]
 
 
 # ============================================================
@@ -1037,6 +1064,19 @@ class RutaRepartoType:
         from django.db.models import Sum
         agg = self.paradas.aggregate(t=Sum("monto_cobrado"))
         return agg["t"] or Decimal("0")
+
+
+@strawberry_django.type(Auditoria)
+class AuditoriaType:
+    id: strawberry.ID
+    accion: str
+    modelo: str
+    objeto_id: str
+    usuario_texto: str
+    detalle: strawberry.scalars.JSON
+    creado_en: datetime
+    granja: Optional[GranjaType]
+    usuario: Optional[UsuarioType]
 
 
 @strawberry_django.type(ParadaRuta)

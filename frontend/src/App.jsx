@@ -19,6 +19,7 @@ import Configuracion from "./pages/Configuracion";
 import GranjaDetalle from "./pages/GranjaDetalle";
 import Abono from "./pages/Abono";
 import Usuarios from "./pages/Usuarios";
+import Auditoria from "./pages/Auditoria";
 import Proveedores from "./pages/Proveedores";
 import Compras from "./pages/Compras";
 import Reportes from "./pages/Reportes";
@@ -147,6 +148,7 @@ function Rutas() {
       <Route path="/usuarios" element={
         <RutaAdmin><ModuloGate codigo="administracion"><Usuarios /></ModuloGate></RutaAdmin>
       } />
+      <Route path="/auditoria" element={<RutaAdmin><Auditoria /></RutaAdmin>} />
       <Route path="/ayuda" element={<RutaAdmin><CentroAyuda /></RutaAdmin>} />
 
       {/* ============================================================

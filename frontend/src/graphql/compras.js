@@ -9,6 +9,10 @@ export const COMPRAS_QUERY = gql`
       estado
       total
       proveedorId
+      proveedor {
+        id
+        nombre
+      }
     }
   }
 `;

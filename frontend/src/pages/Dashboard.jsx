@@ -117,6 +117,7 @@ export default function Dashboard() {
   const [diasProduccion, setDiasProduccion] = useState(30);
   const roles = usuario?.roles?.map((role) => role.codigo) || [];
   const esSuperadmin = roles.includes("superadmin") || usuario?.esSuperadmin;
+  const puedeVerVentas = esSuperadmin || roles.some((r) => ["admin_granja", "encargado_ventas"].includes(r));
   const granjaId = granjaActiva?.id || null;
   const todasGranjas = Boolean(esSuperadmin && !granjaId);
   const variablesGranja = { granjaId, todasGranjas };
@@ -140,6 +141,7 @@ export default function Dashboard() {
   const { data: dataVentas } = useQuery(GET_VENTAS_RECIENTES, {
     variables: { granjaId },
     fetchPolicy: "network-only",
+    skip: !puedeVerVentas,
   });
 
   const dash = dataDash?.dashboard;

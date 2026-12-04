@@ -5,7 +5,7 @@ import { onError } from "@apollo/client/link/error";
 import UploadHttpLink from "apollo-upload-client/UploadHttpLink.mjs"; // ✅ Ruta nueva
 
 export const API_URL =
-  import.meta.env.VITE_API_URL ||
+  (import.meta.env.VITE_API_URL && import.meta.env.VITE_API_URL.trim()) ||
   `${window.location.protocol}//${window.location.hostname}:8000/graphql/`;
 
 // ✅ Usa la clase UploadHttpLink (en lugar de la función createUploadLink)

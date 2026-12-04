@@ -145,6 +145,13 @@ class Usuario(AbstractUser):
 # 3. CLIENTE
 # ============================================================
 class Cliente(models.Model):
+    TIPOS_CLIENTE = [
+        ("persona", "Persona"),
+        ("tienda", "Tienda"),
+        ("restaurante", "Restaurante"),
+        ("hotel", "Hotel"),
+        ("mayorista", "Mayorista"),
+    ]
     granja = models.ForeignKey(
         Granja, on_delete=models.CASCADE, related_name="clientes"
     )
@@ -160,6 +167,11 @@ class Cliente(models.Model):
     )
     email = models.EmailField(blank=True, null=True)
     direccion = models.CharField(max_length=255, blank=True)
+    razon_social = models.CharField(max_length=150, blank=True)
+    nit = models.CharField(max_length=20, blank=True)
+    tipo_cliente = models.CharField(
+        max_length=20, choices=TIPOS_CLIENTE, default="persona"
+    )
     password_hash = models.CharField(max_length=255, blank=True, null=True)
     puede_loguearse = models.BooleanField(default=False)
     activo = models.BooleanField(default=True)
@@ -550,7 +562,9 @@ class MovimientoStock(models.Model):
     ]
     MOTIVOS = [
         ("compra", "Compra"),
+        ("anulacion_compra", "Anulación de compra"),
         ("venta", "Venta"),
+        ("consumo", "Consumo"),
         ("produccion", "Producción"),
         ("ajuste_manual", "Ajuste manual"),
         ("devolucion", "Devolución"),
@@ -650,6 +664,12 @@ class DetallePedido(models.Model):
 # 13. VENTA
 # ============================================================
 class Venta(models.Model):
+    ESTADOS = [
+        ("pendiente", "Pendiente"),
+        ("parcial", "Parcial"),
+        ("pagada", "Pagada"),
+        ("anulada", "Anulada"),
+    ]
     FORMAS_PAGO = [
         ("efectivo", "Efectivo"),
         ("transferencia", "Transferencia"),
@@ -662,6 +682,7 @@ class Venta(models.Model):
     fecha = models.DateField()
     monto_total = models.DecimalField(max_digits=12, decimal_places=2)
     forma_pago = models.CharField(max_length=20, choices=FORMAS_PAGO, default="efectivo")
+    estado = models.CharField(max_length=20, choices=ESTADOS, default="pendiente")
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -674,6 +695,23 @@ class Venta(models.Model):
         return f"Venta #{self.pk} - Pedido #{self.pedido_id} ({self.monto_total} Bs)"
 
 
+class PagoVenta(models.Model):
+    METODOS = Venta.FORMAS_PAGO
+
+    venta = models.ForeignKey(Venta, on_delete=models.CASCADE, related_name="pagos")
+    fecha = models.DateField()
+    monto = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    metodo = models.CharField(max_length=20, choices=METODOS)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "pago_venta"
+        ordering = ["fecha", "id"]
+
+    def __str__(self):
+        return f"Pago de venta #{self.venta_id}: {self.monto} Bs"
+
+
 # ============================================================
 # 14. AUDITORÍA
 # ============================================================
@@ -682,7 +720,9 @@ class Auditoria(models.Model):
         ("crear", "Crear"),
         ("editar", "Editar"),
         ("eliminar", "Eliminar"),
+        ("anular", "Anular"),
         ("login", "Login"),
+        ("logout", "Logout"),
     ]
     granja = models.ForeignKey(Granja, on_delete=models.SET_NULL, null=True, blank=True, related_name="auditoria")
     usuario = models.ForeignKey(Usuario, on_delete=models.SET_NULL, null=True, blank=True, related_name="auditoria")
@@ -796,7 +836,8 @@ class Compra(models.Model):
 
 class DetalleCompra(models.Model):
     compra = models.ForeignKey(Compra, on_delete=models.CASCADE, related_name="detalles")
-    insumo = models.ForeignKey(Insumo, on_delete=models.PROTECT, related_name="detalles_compra")
+    insumo = models.ForeignKey(Insumo, on_delete=models.PROTECT, related_name="detalles_compra", null=True, blank=True)
+    producto = models.ForeignKey(Producto, on_delete=models.PROTECT, related_name="detalles_compra", null=True, blank=True)
     cantidad = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
     precio_unitario = models.DecimalField(max_digits=12, decimal_places=2)
     subtotal = models.DecimalField(max_digits=12, decimal_places=2, editable=False, default=0)
@@ -805,7 +846,14 @@ class DetalleCompra(models.Model):
         db_table = "detalle_compra"
         verbose_name = "Detalle de Compra"
         verbose_name_plural = "Detalles de Compra"
-        unique_together = [("compra", "insumo")]
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(insumo__isnull=False, producto__isnull=True) | models.Q(insumo__isnull=True, producto__isnull=False)),
+                name="detalle_compra_un_solo_articulo",
+            ),
+            models.UniqueConstraint(fields=["compra", "insumo"], condition=models.Q(insumo__isnull=False), name="uniq_compra_insumo"),
+            models.UniqueConstraint(fields=["compra", "producto"], condition=models.Q(producto__isnull=False), name="uniq_compra_producto"),
+        ]
 
     def save(self, *args, **kwargs):
         self.subtotal = self.cantidad * self.precio_unitario
@@ -818,7 +866,8 @@ class DetalleCompra(models.Model):
         compra.recalcular_total()
 
     def __str__(self):
-        return f"{self.insumo.nombre} x {self.cantidad}"
+        articulo = self.insumo or self.producto
+        return f"{articulo} x {self.cantidad}"
 
 
 # ============================================================
