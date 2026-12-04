@@ -1,146 +1,166 @@
 import { useState } from "react";
-import { Download, FileSpreadsheet, FileText, Calendar } from "lucide-react";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
+import { Download, FileSpreadsheet, Filter, X, Calendar } from "lucide-react";
 import dayjs from "dayjs";
 
 export function ReporteContainer({
   titulo,
   logoUrl,
   nombreGranja,
-  children,
-  onFiltro,
+  rango,
+  onRangoChange,
   datosParaExportar = [],
   columnasExportar = [],
+  children,
 }) {
-  const hoy = dayjs();
-  const [fechaDesde, setFechaDesde] = useState(hoy.subtract(30, "day").format("YYYY-MM-DD"));
-  const [fechaHasta, setFechaHasta] = useState(hoy.format("YYYY-MM-DD"));
+  // 🔑 Filtro controlado por el padre (global)
+  const [mostrarFiltros, setMostrarFiltros] = useState(true);
+  const [desdeLocal, setDesdeLocal] = useState(rango?.desde || dayjs().subtract(30, "day").format("YYYY-MM-DD"));
+  const [hastaLocal, setHastaLocal] = useState(rango?.hasta || dayjs().format("YYYY-MM-DD"));
 
   const aplicarFiltro = () => {
-    if (onFiltro) onFiltro(fechaDesde, fechaHasta);
+    if (!desdeLocal || !hastaLocal) {
+      alert("Completá ambas fechas.");
+      return;
+    }
+    if (dayjs(desdeLocal).isAfter(dayjs(hastaLocal))) {
+      alert("La fecha 'Desde' no puede ser mayor que 'Hasta'.");
+      return;
+    }
+    if (onRangoChange) onRangoChange(desdeLocal, hastaLocal);
+  };
+
+  const exportarCSV = () => {
+    if (!datosParaExportar.length || !columnasExportar.length) {
+      alert("No hay datos para exportar.");
+      return;
+    }
+    const headers = columnasExportar.map((c) => c.titulo);
+    const rows = datosParaExportar.map((row) =>
+      columnasExportar.map((c) => c.valor(row))
+    );
+    const csv = [
+      headers.join(","),
+      ...rows.map((r) =>
+        r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
+      ),
+    ].join("\n");
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${titulo.toLowerCase().replace(/\s+/g, "-")}-${dayjs().format("YYYY-MM-DD")}.csv`;
+    document.body.appendChild(link); // ✅ fix Firefox
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const exportarPDF = () => {
-    const doc = new jsPDF();
-    if (logoUrl) {
-      try {
-        doc.addImage(logoUrl, "PNG", 14, 10, 25, 25);
-      } catch (e) {
-        console.warn("No se pudo cargar el logo en el PDF:", e);
-      }
-    }
-
-    doc.setFontSize(16);
-    doc.setFont(undefined, "bold");
-    doc.text(nombreGranja || "AVICONTROL", logoUrl ? 45 : 14, 20);
-
-    doc.setFontSize(12);
-    doc.text(titulo, 14, 45);
-
-    doc.setFontSize(9);
-    doc.setFont(undefined, "normal");
-    doc.text(
-      `Periodo: ${dayjs(fechaDesde).format("DD/MM/YYYY")} al ${dayjs(fechaHasta).format("DD/MM/YYYY")}`,
-      14,
-      52
-    );
-
-    if (columnasExportar.length > 0 && datosParaExportar.length > 0) {
-      autoTable(doc, {
-        startY: 60,
-        head: [columnasExportar.map((c) => c.titulo)],
-        body: datosParaExportar.map((row) =>
-          columnasExportar.map((c) => c.valor(row))
-        ),
-        theme: "grid",
-        headStyles: { fillColor: [59, 130, 246], fontSize: 9 },
-        styles: { fontSize: 8 },
-      });
-    }
-
-    doc.setFontSize(8);
-    doc.setTextColor(150);
-    doc.text(
-      `Generado el ${dayjs().format("DD/MM/YYYY HH:mm")}`,
-      14,
-      doc.internal.pageSize.height - 10
-    );
-
-    doc.save(`${titulo.toLowerCase().replace(/\s+/g, "-")}-${dayjs().format("YYYYMMDD")}.pdf`);
-  };
-
-  const exportarExcel = () => {
-    if (columnasExportar.length === 0 || datosParaExportar.length === 0) {
-      alert("No hay datos para exportar aún.");
-      return;
-    }
-    const filas = datosParaExportar.map((row) => {
-      const fila = {};
-      columnasExportar.forEach((c) => {
-        fila[c.titulo] = c.valor(row);
-      });
-      return fila;
-    });
-
-    const ws = XLSX.utils.json_to_sheet(filas);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Reporte");
-    XLSX.writeFile(
-      wb,
-      `${titulo.toLowerCase().replace(/\s+/g, "-")}-${dayjs().format("YYYYMMDD")}.xlsx`
-    );
+    window.print();
   };
 
   return (
-    <div className="space-y-6">
-      {/* Filtros y exportación */}
-      <div className="bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
-        <div className="flex flex-col lg:flex-row justify-between gap-4">
-          <div className="flex flex-col sm:flex-row gap-3 flex-1">
-            <div className="flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-[var(--text-secondary)]" />
-              <input
-                type="date"
-                value={fechaDesde}
-                onChange={(e) => setFechaDesde(e.target.value)}
-                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
-              />
-              <span className="text-sm text-[var(--text-secondary)]">al</span>
-              <input
-                type="date"
-                value={fechaHasta}
-                onChange={(e) => setFechaHasta(e.target.value)}
-                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-xl px-3 py-2 text-sm font-medium focus:ring-2 focus:ring-[var(--accent)] outline-none"
-              />
-              <button
-                onClick={aplicarFiltro}
-                className="bg-[var(--accent)] text-[var(--accent-text)] px-4 py-2 rounded-xl text-sm font-bold hover:opacity-90 transition-opacity"
-              >
-                Aplicar
-              </button>
-            </div>
+    <div className="space-y-4">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
+        <div className="flex items-center gap-3">
+          {logoUrl && (
+            <img src={logoUrl} alt="Logo" className="w-12 h-12 object-contain rounded-lg" />
+          )}
+          <div>
+            <h3 className="font-black text-[var(--text-primary)]">{titulo}</h3>
+            <p className="text-xs text-[var(--text-secondary)]">{nombreGranja}</p>
+            {rango && (
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                <Calendar className="w-3 h-3 inline mr-1" />
+                {rango.desde} → {rango.hasta}
+              </p>
+            )}
           </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={exportarPDF}
-              className="flex items-center gap-2 bg-[var(--bg-main)] border border-[var(--border-color)] px-3 py-2 rounded-xl text-sm font-bold hover:bg-[var(--bg-secondary)] transition-colors"
-            >
-              <FileText className="w-4 h-4" /> PDF
-            </button>
-            <button
-              onClick={exportarExcel}
-              className="flex items-center gap-2 bg-[var(--bg-main)] border border-[var(--border-color)] px-3 py-2 rounded-xl text-sm font-bold hover:bg-[var(--bg-secondary)] transition-colors"
-            >
-              <FileSpreadsheet className="w-4 h-4" /> Excel
-            </button>
-          </div>
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setMostrarFiltros(!mostrarFiltros)}
+            className="flex items-center gap-1 px-3 py-2 text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <Filter className="w-4 h-4" /> Filtros
+          </button>
+          <button
+            onClick={exportarCSV}
+            className="flex items-center gap-1 px-3 py-2 text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <FileSpreadsheet className="w-4 h-4" /> CSV
+          </button>
+          <button
+            onClick={exportarPDF}
+            className="flex items-center gap-1 px-3 py-2 text-sm font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <Download className="w-4 h-4" /> PDF
+          </button>
         </div>
       </div>
 
-      {children}
+      {/* Filtros */}
+      {mostrarFiltros && (
+        <div className="bg-[var(--bg-card)] p-4 rounded-2xl border border-[var(--border-color)]">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="text-xs font-bold text-[var(--text-secondary)] uppercase block mb-1">
+                Desde
+              </label>
+              <input
+                type="date"
+                value={desdeLocal}
+                onChange={(e) => setDesdeLocal(e.target.value)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[var(--accent)] outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-[var(--text-secondary)] uppercase block mb-1">
+                Hasta
+              </label>
+              <input
+                type="date"
+                value={hastaLocal}
+                onChange={(e) => setHastaLocal(e.target.value)}
+                className="bg-[var(--bg-main)] border border-[var(--border-color)] rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[var(--accent)] outline-none"
+              />
+            </div>
+            <button
+              onClick={aplicarFiltro}
+              className="px-4 py-2 bg-[var(--accent)] text-[var(--accent-text)] rounded-lg text-sm font-bold hover:opacity-90 transition-opacity"
+            >
+              Aplicar
+            </button>
+            <button
+              onClick={() => {
+                const d = dayjs().subtract(30, "day").format("YYYY-MM-DD");
+                const h = dayjs().format("YYYY-MM-DD");
+                setDesdeLocal(d);
+                setHastaLocal(h);
+                if (onRangoChange) onRangoChange(d, h);
+              }}
+              className="px-4 py-2 border border-[var(--border-color)] rounded-lg text-sm font-bold hover:bg-[var(--bg-secondary)] transition-colors"
+            >
+              Últimos 30 días
+            </button>
+            <button
+              onClick={() => {
+                const d = dayjs().startOf("month").format("YYYY-MM-DD");
+                const h = dayjs().format("YYYY-MM-DD");
+                setDesdeLocal(d);
+                setHastaLocal(h);
+                if (onRangoChange) onRangoChange(d, h);
+              }}
+              className="px-4 py-2 border border-[var(--border-color)] rounded-lg text-sm font-bold hover:bg-[var(--bg-secondary)] transition-colors"
+            >
+              Este mes
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div>{children}</div>
     </div>
   );
 }

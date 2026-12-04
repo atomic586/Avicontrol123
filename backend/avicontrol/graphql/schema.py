@@ -23,8 +23,9 @@ from django.core.files.base import ContentFile
 from django.core.mail import send_mail
 from django.core.validators import URLValidator, validate_email
 from django.db import transaction
-from django.db.models import Sum, Q, F, ProtectedError
+from django.db.models import Sum, Count, Q, F, ProtectedError
 from django.utils import timezone
+
 
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
@@ -64,12 +65,22 @@ from .types import (
     VacunaType, PlanSanitarioType, TratamientoType,
     LimpiezaGalponType, ControlRoedoresType, AlertaSanitariaType,
     RegistroPesoType, IncubacionType, VentaAveType, CostoLoteType,
-    ReciboType, ReglaNotificacionType, NotificacionType, RegistroAmbienteType, RegistroFaenaType, MateriaPrimaType, IngredienteFormulaType, RutaRepartoType, ParadaRutaType,
-    FormulaAlimentoType, ProduccionAlimentoType, AuditoriaType, CompraResumenType,
-    DetalleCompraProveedorType,
-    ProveedorDetalleType, InventarioItemType, InsumoStockBajoType, InsumoPorVencerType, SaldoVentaType, ConteoNotificacionesType, ProduccionDiariaType, MortalidadDiariaType,
+    ReciboType, ReglaNotificacionType, NotificacionType, RegistroAmbienteType,
+    RegistroFaenaType, MateriaPrimaType, IngredienteFormulaType,
+    RutaRepartoType, ParadaRutaType,
+    FormulaAlimentoType, ProduccionAlimentoType, AuditoriaType,
+    CompraResumenType, DetalleCompraProveedorType, ProveedorDetalleType,
+    InventarioItemType, InsumoStockBajoType, InsumoPorVencerType,
+    SaldoVentaType, ConteoNotificacionesType,
+    ProduccionDiariaType, MortalidadDiariaType,
     ResumenInventarioType,
-
+    # Reportes avanzados
+    ReporteVentasType, ReporteComprasType, ReporteInventarioType,
+    TopProductoType, TopClienteType, FormaPagoResumenType,
+    VentaDiaType, VentaGranjaType,
+    TopInsumoCompraType, TopProductoCompraType, TopProveedorType, CompraDiaType,
+    InventarioPorTipoType, ItemBajoStockType, ItemPorVencerType,
+    PagoVentaType,
 )
 from .types import PagoVentaType
 from .auth_jwt import generar_tokens, usuario_desde_request
@@ -2301,8 +2312,8 @@ class Query:
     
     
     
-    # ============================================================
-    # REPORTES AVANZADOS (FASE 3)
+       # ============================================================
+    # REPORTES AVANZADOS (PROFESIONAL)
     # ============================================================
     @strawberry.field
     def reporte_mortalidad(
@@ -2310,32 +2321,36 @@ class Query:
         fecha_desde: Optional[date] = None,
         fecha_hasta: Optional[date] = None,
         granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
     ) -> List[MortalidadDiariaType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
         user = usuario_desde_request(info.context.request)
         if not user:
             raise ValueError("No autenticado.")
 
-        qs = MovimientoAve.objects.filter(tipo="muerte")
-
-        if granja_id:
-            requerir_acceso_granja(info, granja_id)
-            qs = qs.filter(lote__granja_id=granja_id)
-        elif user.es_superadmin:
-            pass  # todas las granjas
+        if user.es_superadmin:
+            if granja_id:
+                requerir_acceso_granja(info, granja_id)
+                granjas = Granja.objects.filter(pk=granja_id)
+            elif todas_granjas:
+                granjas = Granja.objects.all()
+            else:
+                if user.granja_id:
+                    granjas = Granja.objects.filter(pk=user.granja_id)
+                else:
+                    granjas = Granja.objects.all()
         else:
             if not user.granja_id:
                 raise ValueError("Tu usuario no tiene una granja asignada.")
-            qs = qs.filter(lote__granja_id=user.granja_id)
+            granjas = Granja.objects.filter(pk=user.granja_id)
 
+        qs = MovimientoAve.objects.filter(tipo="muerte", lote__granja__in=granjas)
         if fecha_desde:
             qs = qs.filter(fecha__gte=fecha_desde)
         if fecha_hasta:
             qs = qs.filter(fecha__lte=fecha_hasta)
 
-        resultado = qs.values("fecha").annotate(
-            muertes=Sum("cantidad"),
-        ).order_by("fecha")
-
+        resultado = qs.values("fecha").annotate(muertes=Sum("cantidad")).order_by("fecha")
         return [
             MortalidadDiariaType(fecha=r["fecha"], muertes=r["muertes"] or 0)
             for r in resultado
@@ -2347,43 +2362,54 @@ class Query:
         fecha_desde: Optional[date] = None,
         fecha_hasta: Optional[date] = None,
         granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
     ) -> List[EventoSanitarioType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_sanidad", "encargado_produccion"])
         user = usuario_desde_request(info.context.request)
         if not user:
             raise ValueError("No autenticado.")
 
-        eventos = []
+        if user.es_superadmin:
+            if granja_id:
+                requerir_acceso_granja(info, granja_id)
+                granjas = Granja.objects.filter(pk=granja_id)
+            elif todas_granjas:
+                granjas = Granja.objects.all()
+            else:
+                if user.granja_id:
+                    granjas = Granja.objects.filter(pk=user.granja_id)
+                else:
+                    granjas = Granja.objects.all()
+        else:
+            if not user.granja_id:
+                raise ValueError("Tu usuario no tiene una granja asignada.")
+            granjas = Granja.objects.filter(pk=user.granja_id)
 
-        planes = PlanSanitario.objects.filter(aplicada=True).select_related("lote", "vacuna", "insumo")
-        if granja_id and user.es_superadmin:
-            planes = planes.filter(lote__granja_id=granja_id)
-        elif not user.es_superadmin:
-            planes = planes.filter(lote__granja=user.granja)
+        eventos = []
+        planes = PlanSanitario.objects.filter(
+            aplicada=True, lote__granja__in=granjas
+        ).select_related("lote", "insumo", "vacuna")
         if fecha_desde:
             planes = planes.filter(fecha_aplicacion__gte=fecha_desde)
         if fecha_hasta:
             planes = planes.filter(fecha_aplicacion__lte=fecha_hasta)
-
         for p in planes:
             if p.fecha_aplicacion:
                 eventos.append(EventoSanitarioType(
                     id=f"vac-{p.id}",
                     fecha=p.fecha_aplicacion,
                     tipo="vacuna",
-                        descripcion=f"{_nombre_vacuna(p)} aplicada a lote {p.lote.codigo}",
+                    descripcion=f"{_nombre_vacuna(p)} aplicada a lote {p.lote.codigo}",
                     lote_codigo=p.lote.codigo,
                 ))
 
-        tratamientos = Tratamiento.objects.select_related("lote", "medicamento")
-        if granja_id and user.es_superadmin:
-            tratamientos = tratamientos.filter(lote__granja_id=granja_id)
-        elif not user.es_superadmin:
-            tratamientos = tratamientos.filter(lote__granja=user.granja)
+        tratamientos = Tratamiento.objects.filter(
+            lote__granja__in=granjas
+        ).select_related("lote", "medicamento")
         if fecha_desde:
             tratamientos = tratamientos.filter(fecha_inicio__gte=fecha_desde)
         if fecha_hasta:
             tratamientos = tratamientos.filter(fecha_inicio__lte=fecha_hasta)
-
         for t in tratamientos:
             eventos.append(EventoSanitarioType(
                 id=f"tra-{t.id}",
@@ -2400,7 +2426,8 @@ class Query:
     def reporte_inventario(
         self, info: Info,
         granja_id: Optional[strawberry.ID] = None,
-    ) -> List[InsumoStockType]:
+    ) -> List[InsumoStockBajoType]:
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
         user = usuario_desde_request(info.context.request)
         if not user:
             raise ValueError("No autenticado.")
@@ -2416,7 +2443,7 @@ class Query:
             qs = Insumo.objects.filter(granja_id=user.granja_id)
 
         return [
-            InsumoStockType(
+            InsumoStockBajoType(
                 id=str(i.id),
                 nombre=i.nombre,
                 tipo=i.tipo,
@@ -2427,6 +2454,406 @@ class Query:
             )
             for i in qs
         ]
+
+    # ============================================================
+    # REPORTES DETALLADOS CON GRÁFICOS Y RANKINGS
+    # ============================================================
+    @strawberry.field
+    def reporte_ventas_detallado(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        fecha_desde: Optional[date] = None,
+        fecha_hasta: Optional[date] = None,
+        todas_granjas: bool = False,
+    ) -> "ReporteVentasType":
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+
+        if user.es_superadmin:
+            if granja_id:
+                requerir_acceso_granja(info, granja_id)
+                granjas = Granja.objects.filter(pk=granja_id)
+            elif todas_granjas:
+                granjas = Granja.objects.all()
+            else:
+                if user.granja_id:
+                    granjas = Granja.objects.filter(pk=user.granja_id)
+                else:
+                    granjas = Granja.objects.all()
+        else:
+            if not user.granja_id:
+                raise ValueError("Tu usuario no tiene una granja asignada.")
+            granjas = Granja.objects.filter(pk=user.granja_id)
+
+        hoy = timezone.localdate()
+        desde = fecha_desde or (hoy - timedelta(days=30))
+        hasta = fecha_hasta or hoy
+
+        ventas_qs = Venta.objects.filter(
+            granja__in=granjas, fecha__gte=desde, fecha__lte=hasta,
+        ).select_related("pedido__cliente", "granja")
+
+        total_ventas = ventas_qs.count()
+        monto_total = ventas_qs.aggregate(t=Sum("monto_total"))["t"] or Decimal("0")
+        ticket_promedio = (
+            (monto_total / total_ventas).quantize(Decimal("0.01"))
+            if total_ventas > 0 else Decimal("0")
+        )
+
+        top_productos_qs = (
+            DetallePedido.objects
+            .filter(pedido__venta__in=ventas_qs)
+            .values("producto__id", "producto__nombre", "producto__tipo")
+            .annotate(
+                cantidad_total=Sum("cantidad"),
+                monto_total=Sum(F("cantidad") * F("precio_unitario")),
+                num_ventas=Count("pedido", distinct=True),
+            )
+            .order_by("-cantidad_total")
+        )
+        top_productos = [
+            TopProductoType(
+                producto_id=str(p["producto__id"]),
+                nombre=p["producto__nombre"],
+                tipo=p["producto__tipo"],
+                cantidad_total=p["cantidad_total"] or Decimal("0"),
+                monto_total=p["monto_total"] or Decimal("0"),
+                num_ventas=p["num_ventas"],
+            )
+            for p in top_productos_qs[:10]
+        ]
+
+        menos_vendidos_qs = (
+            DetallePedido.objects
+            .filter(pedido__venta__in=ventas_qs)
+            .values("producto__id", "producto__nombre", "producto__tipo")
+            .annotate(
+                cantidad_total=Sum("cantidad"),
+                monto_total=Sum(F("cantidad") * F("precio_unitario")),
+                num_ventas=Count("pedido", distinct=True),
+            )
+            .order_by("cantidad_total")
+        )
+        menos_vendidos = [
+            TopProductoType(
+                producto_id=str(p["producto__id"]),
+                nombre=p["producto__nombre"],
+                tipo=p["producto__tipo"],
+                cantidad_total=p["cantidad_total"] or Decimal("0"),
+                monto_total=p["monto_total"] or Decimal("0"),
+                num_ventas=p["num_ventas"],
+            )
+            for p in menos_vendidos_qs[:10]
+        ]
+
+        top_clientes_qs = (
+            ventas_qs
+            .values("pedido__cliente__id", "pedido__cliente__nombres", "pedido__cliente__apellidos")
+            .annotate(monto_total=Sum("monto_total"), num_compras=Count("id"))
+            .order_by("-monto_total")
+        )
+        top_clientes = [
+            TopClienteType(
+                cliente_id=str(c["pedido__cliente__id"]) if c["pedido__cliente__id"] else None,
+                nombre=f"{c['pedido__cliente__nombres'] or ''} {c['pedido__cliente__apellidos'] or ''}".strip(),
+                monto_total=c["monto_total"] or Decimal("0"),
+                num_compras=c["num_compras"],
+            )
+            for c in top_clientes_qs[:10]
+        ]
+
+        por_forma_pago = []
+        formas_qs = (
+            ventas_qs
+            .values("forma_pago")
+            .annotate(monto=Sum("monto_total"), cantidad=Count("id"))
+            .order_by("-monto")
+        )
+        for f in formas_qs:
+            por_forma_pago.append(FormaPagoResumenType(
+                forma_pago=f["forma_pago"],
+                monto=f["monto"] or Decimal("0"),
+                cantidad=f["cantidad"],
+            ))
+
+        por_dia_qs = (
+            ventas_qs
+            .values("fecha")
+            .annotate(monto=Sum("monto_total"), cantidad=Count("id"))
+            .order_by("fecha")
+        )
+        por_dia = [
+            VentaDiaType(
+                fecha=d["fecha"],
+                monto=d["monto"] or Decimal("0"),
+                cantidad=d["cantidad"],
+            )
+            for d in por_dia_qs
+        ]
+
+        por_granja = []
+        if granjas.count() > 1:
+            por_granja_qs = (
+                ventas_qs
+                .values("granja__id", "granja__nombre")
+                .annotate(monto=Sum("monto_total"), cantidad=Count("id"))
+                .order_by("-monto")
+            )
+            for g in por_granja_qs:
+                por_granja.append(VentaGranjaType(
+                    granja_id=str(g["granja__id"]),
+                    granja_nombre=g["granja__nombre"],
+                    monto=g["monto"] or Decimal("0"),
+                    cantidad=g["cantidad"],
+                ))
+
+        return ReporteVentasType(
+            fecha_desde=desde, fecha_hasta=hasta,
+            total_ventas=total_ventas, monto_total=monto_total,
+            ticket_promedio=ticket_promedio,
+            top_productos=top_productos, menos_vendidos=menos_vendidos,
+            top_clientes=top_clientes, por_forma_pago=por_forma_pago,
+            por_dia=por_dia, por_granja=por_granja,
+        )
+
+    @strawberry.field
+    def reporte_compras_detallado(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        fecha_desde: Optional[date] = None,
+        fecha_hasta: Optional[date] = None,
+        todas_granjas: bool = False,
+    ) -> "ReporteComprasType":
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+
+        if user.es_superadmin:
+            if granja_id:
+                requerir_acceso_granja(info, granja_id)
+                granjas = Granja.objects.filter(pk=granja_id)
+            elif todas_granjas:
+                granjas = Granja.objects.all()
+            else:
+                if user.granja_id:
+                    granjas = Granja.objects.filter(pk=user.granja_id)
+                else:
+                    granjas = Granja.objects.all()
+        else:
+            if not user.granja_id:
+                raise ValueError("Tu usuario no tiene una granja asignada.")
+            granjas = Granja.objects.filter(pk=user.granja_id)
+
+        hoy = timezone.localdate()
+        desde = fecha_desde or (hoy - timedelta(days=30))
+        hasta = fecha_hasta or hoy
+
+        compras_qs = Compra.objects.filter(
+            granja__in=granjas, fecha__gte=desde, fecha__lte=hasta,
+            estado__in=["recibida", "pendiente"],
+        ).select_related("proveedor", "granja")
+
+        total_compras = compras_qs.count()
+        monto_total = compras_qs.aggregate(t=Sum("total"))["t"] or Decimal("0")
+        ticket_promedio = (
+            (monto_total / total_compras).quantize(Decimal("0.01"))
+            if total_compras > 0 else Decimal("0")
+        )
+
+        top_insumos_qs = (
+            DetalleCompra.objects
+            .filter(compra__in=compras_qs, insumo__isnull=False)
+            .values("insumo__id", "insumo__nombre", "insumo__tipo")
+            .annotate(
+                cantidad_total=Sum("cantidad"),
+                monto_total=Sum(F("cantidad") * F("precio_unitario")),
+                num_compras=Count("compra", distinct=True),
+            )
+            .order_by("-monto_total")
+        )
+        top_insumos = [
+            TopInsumoCompraType(
+                insumo_id=str(p["insumo__id"]),
+                nombre=p["insumo__nombre"],
+                tipo=p["insumo__tipo"],
+                cantidad_total=p["cantidad_total"] or Decimal("0"),
+                monto_total=p["monto_total"] or Decimal("0"),
+                num_compras=p["num_compras"],
+            )
+            for p in top_insumos_qs[:10]
+        ]
+
+        top_productos_qs = (
+            DetalleCompra.objects
+            .filter(compra__in=compras_qs, producto__isnull=False)
+            .values("producto__id", "producto__nombre", "producto__tipo")
+            .annotate(
+                cantidad_total=Sum("cantidad"),
+                monto_total=Sum(F("cantidad") * F("precio_unitario")),
+                num_compras=Count("compra", distinct=True),
+            )
+            .order_by("-monto_total")
+        )
+        top_productos = [
+            TopProductoCompraType(
+                producto_id=str(p["producto__id"]),
+                nombre=p["producto__nombre"],
+                tipo=p["producto__tipo"],
+                cantidad_total=p["cantidad_total"] or Decimal("0"),
+                monto_total=p["monto_total"] or Decimal("0"),
+                num_compras=p["num_compras"],
+            )
+            for p in top_productos_qs[:10]
+        ]
+
+        top_proveedores_qs = (
+            compras_qs
+            .values("proveedor__id", "proveedor__nombre")
+            .annotate(monto_total=Sum("total"), num_compras=Count("id"))
+            .order_by("-monto_total")
+        )
+        top_proveedores = [
+            TopProveedorType(
+                proveedor_id=str(p["proveedor__id"]),
+                nombre=p["proveedor__nombre"],
+                monto_total=p["monto_total"] or Decimal("0"),
+                num_compras=p["num_compras"],
+            )
+            for p in top_proveedores_qs[:10]
+        ]
+
+        por_dia_qs = (
+            compras_qs
+            .values("fecha")
+            .annotate(monto=Sum("total"), cantidad=Count("id"))
+            .order_by("fecha")
+        )
+        por_dia = [
+            CompraDiaType(
+                fecha=d["fecha"],
+                monto=d["monto"] or Decimal("0"),
+                cantidad=d["cantidad"],
+            )
+            for d in por_dia_qs
+        ]
+
+        return ReporteComprasType(
+            fecha_desde=desde, fecha_hasta=hasta,
+            total_compras=total_compras, monto_total=monto_total,
+            ticket_promedio=ticket_promedio,
+            top_insumos=top_insumos, top_productos=top_productos,
+            top_proveedores=top_proveedores, por_dia=por_dia,
+        )
+
+    @strawberry.field
+    def reporte_inventario_detallado(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,
+        todas_granjas: bool = False,
+    ) -> "ReporteInventarioType":
+        requerir_rol(info, ["superadmin", "admin_granja", "encargado_almacen"])
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+
+        if user.es_superadmin:
+            if granja_id:
+                requerir_acceso_granja(info, granja_id)
+                granjas = Granja.objects.filter(pk=granja_id)
+            elif todas_granjas:
+                granjas = Granja.objects.all()
+            else:
+                if user.granja_id:
+                    granjas = Granja.objects.filter(pk=user.granja_id)
+                else:
+                    granjas = Granja.objects.all()
+        else:
+            if not user.granja_id:
+                raise ValueError("Tu usuario no tiene una granja asignada.")
+            granjas = Granja.objects.filter(pk=user.granja_id)
+
+        from django.db.models import Sum, F, DecimalField
+        from django.db.models.functions import Coalesce
+
+        insumos_qs = Insumo.objects.filter(granja__in=granjas)
+        productos_qs = Producto.objects.filter(granja__in=granjas, activo=True)
+
+        por_tipo = []
+        for tipo, label in Insumo.TIPOS:
+            qs = insumos_qs.filter(tipo=tipo)
+            count = qs.count()
+            if count == 0:
+                continue
+            valor = qs.aggregate(
+                t=Coalesce(Sum(F("stock") * F("precio_unitario")), Decimal("0"), output_field=DecimalField())
+            )["t"] or Decimal("0")
+            bajo = qs.filter(stock__lte=F("stock_minimo")).count()
+            por_tipo.append(InventarioPorTipoType(
+                tipo=tipo, label=label, cantidad=count,
+                valor_total=valor, bajo_stock=bajo,
+            ))
+
+        for tipo, label in Producto.TIPOS:
+            qs = productos_qs.filter(tipo=tipo)
+            count = qs.count()
+            if count == 0:
+                continue
+            valor = qs.aggregate(
+                t=Coalesce(Sum(F("stock") * F("precio_unitario")), Decimal("0"), output_field=DecimalField())
+            )["t"] or Decimal("0")
+            bajo = qs.filter(stock__lte=F("stock_minimo")).count()
+            por_tipo.append(InventarioPorTipoType(
+                tipo=f"producto_{tipo}", label=f"Producto: {label}",
+                cantidad=count, valor_total=valor, bajo_stock=bajo,
+            ))
+
+        items_bajo = []
+        for i in insumos_qs.filter(stock__lte=F("stock_minimo")):
+            items_bajo.append(ItemBajoStockType(
+                id=f"insumo-{i.pk}", nombre=i.nombre, tipo=i.tipo,
+                stock=i.stock, stock_minimo=i.stock_minimo, es_insumo=True,
+            ))
+        for p in productos_qs.filter(stock__lte=F("stock_minimo")):
+            items_bajo.append(ItemBajoStockType(
+                id=f"producto-{p.pk}", nombre=p.nombre, tipo="producto",
+                stock=p.stock, stock_minimo=p.stock_minimo, es_insumo=False,
+            ))
+
+        hoy = timezone.localdate()
+        en_30 = hoy + timedelta(days=30)
+        items_por_vencer = []
+        for i in insumos_qs.filter(
+            fecha_vencimiento__isnull=False,
+            fecha_vencimiento__gte=hoy,
+            fecha_vencimiento__lte=en_30,
+        ):
+            dias = (i.fecha_vencimiento - hoy).days
+            items_por_vencer.append(ItemPorVencerType(
+                id=f"insumo-{i.pk}", nombre=i.nombre, tipo=i.tipo,
+                stock=i.stock, fecha_vencimiento=i.fecha_vencimiento,
+                dias_restantes=dias,
+            ))
+
+        valor_total_insumos = insumos_qs.aggregate(
+            t=Coalesce(Sum(F("stock") * F("precio_unitario")), Decimal("0"), output_field=DecimalField())
+        )["t"] or Decimal("0")
+
+        valor_total_productos = productos_qs.aggregate(
+            t=Coalesce(Sum(F("stock") * F("precio_unitario")), Decimal("0"), output_field=DecimalField())
+        )["t"] or Decimal("0")
+
+        return ReporteInventarioType(
+            total_insumos=insumos_qs.count(),
+            total_productos=productos_qs.count(),
+            valor_total_insumos=valor_total_insumos,
+            valor_total_productos=valor_total_productos,
+            por_tipo=por_tipo,
+            items_bajo_stock=items_bajo,
+            items_por_vencer=items_por_vencer,
+        )
 
     # ============================================================
     # FABRICACIÓN DE ALIMENTO (FASE 9.4)

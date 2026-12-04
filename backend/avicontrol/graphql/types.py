@@ -1202,3 +1202,148 @@ class ProduccionDiariaType:
 class MortalidadDiariaType:
     fecha: date
     muertes: int
+
+# ============================================================
+# REPORTES AVANZADOS
+# ============================================================
+@strawberry.type
+class TopProductoType:
+    producto_id: str
+    nombre: str
+    tipo: str
+    cantidad_total: Decimal
+    monto_total: Decimal
+    num_ventas: int
+
+
+@strawberry.type
+class TopClienteType:
+    cliente_id: Optional[str]
+    nombre: str
+    monto_total: Decimal
+    num_compras: int
+
+
+@strawberry.type
+class FormaPagoResumenType:
+    forma_pago: str
+    monto: Decimal
+    cantidad: int
+
+
+@strawberry.type
+class VentaDiaType:
+    fecha: date
+    monto: Decimal
+    cantidad: int
+
+
+@strawberry.type
+class VentaGranjaType:
+    granja_id: str
+    granja_nombre: str
+    monto: Decimal
+    cantidad: int
+
+
+@strawberry.type
+class ReporteVentasType:
+    fecha_desde: date
+    fecha_hasta: date
+    total_ventas: int
+    monto_total: Decimal
+    ticket_promedio: Decimal
+    top_productos: List[TopProductoType]
+    menos_vendidos: List[TopProductoType]
+    top_clientes: List[TopClienteType]
+    por_forma_pago: List[FormaPagoResumenType]
+    por_dia: List[VentaDiaType]
+    por_granja: List[VentaGranjaType]
+
+
+@strawberry.type
+class TopInsumoCompraType:
+    insumo_id: str
+    nombre: str
+    tipo: str
+    cantidad_total: Decimal
+    monto_total: Decimal
+    num_compras: int
+
+
+@strawberry.type
+class TopProductoCompraType:
+    producto_id: str
+    nombre: str
+    tipo: str
+    cantidad_total: Decimal
+    monto_total: Decimal
+    num_compras: int
+
+
+@strawberry.type
+class TopProveedorType:
+    proveedor_id: str
+    nombre: str
+    monto_total: Decimal
+    num_compras: int
+
+
+@strawberry.type
+class CompraDiaType:
+    fecha: date
+    monto: Decimal
+    cantidad: int
+
+
+@strawberry.type
+class ReporteComprasType:
+    fecha_desde: date
+    fecha_hasta: date
+    total_compras: int
+    monto_total: Decimal
+    ticket_promedio: Decimal
+    top_insumos: List[TopInsumoCompraType]
+    top_productos: List[TopProductoCompraType]
+    top_proveedores: List[TopProveedorType]
+    por_dia: List[CompraDiaType]
+
+
+@strawberry.type
+class InventarioPorTipoType:
+    tipo: str
+    label: str
+    cantidad: int
+    valor_total: Decimal
+    bajo_stock: int
+
+
+@strawberry.type
+class ItemBajoStockType:
+    id: str
+    nombre: str
+    tipo: str
+    stock: Decimal
+    stock_minimo: Decimal
+    es_insumo: bool
+
+
+@strawberry.type
+class ItemPorVencerType:
+    id: str
+    nombre: str
+    tipo: str
+    stock: Decimal
+    fecha_vencimiento: date
+    dias_restantes: int
+
+
+@strawberry.type
+class ReporteInventarioType:
+    total_insumos: int
+    total_productos: int
+    valor_total_insumos: Decimal
+    valor_total_productos: Decimal
+    por_tipo: List[InventarioPorTipoType]
+    items_bajo_stock: List[ItemBajoStockType]
+    items_por_vencer: List[ItemPorVencerType]
