@@ -5,9 +5,8 @@ import {
   LayoutDashboard, Egg, ShoppingCart, Users,
   Package, DollarSign, LogOut, Menu, Bell, Settings, Building2, Wheat,
   UserCog, Truck, ShoppingBag, BarChart2, Bird, Pill, ChevronDown, Box, Stethoscope,
-  FileText, Thermometer, TrendingUp, Factory
+  FileText, TrendingUp, Factory, CircleHelp
 } from "lucide-react";
-import { CircleHelp } from "lucide-react";
 import { useEffect, useState } from "react";
 import ThemeToggle from "./ThemeToggle";
 import { useQuery } from "@apollo/client/react";
@@ -28,7 +27,6 @@ export default function Layout({ children }) {
   const { granjaActiva, setGranjaActiva } = useGranja();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [produccionOpen, setProduccionOpen] = useState(false);
   const [comercializacionOpen, setComercializacionOpen] = useState(false);
   const [inventarioOpen, setInventarioOpen] = useState(false);
 
@@ -37,23 +35,12 @@ export default function Layout({ children }) {
 
   const { noLeidas } = useNotificaciones({ soloNoLeidas: true, limit: 50 });
 
-  const rutaProduccionActiva =
-    location.pathname.startsWith("/produccion") ||
-    location.pathname.startsWith("/abono") ||
-    location.pathname.startsWith("/aves") ||
-    location.pathname.startsWith("/sanidad") ||
-    location.pathname.startsWith("/ambiente") ||
-    location.pathname.startsWith("/faenado") ||
-    location.pathname.startsWith("/alimento");
-
   const rutaComercializacionActiva =
-    location.pathname.startsWith("/pedidos") ||
-    location.pathname.startsWith("/entregas") ||
+    location.pathname.startsWith("/pedidos-entregas") ||
     location.pathname.startsWith("/clientes") ||
     location.pathname.startsWith("/ventas") ||
     location.pathname.startsWith("/productos") ||
-    location.pathname.startsWith("/pos") ||
-    location.pathname.startsWith("/reparto"); // 👈 NUEVO
+    location.pathname.startsWith("/pos");
 
   const rutaInventarioActiva =
     location.pathname.startsWith("/insumos") ||
@@ -61,10 +48,9 @@ export default function Layout({ children }) {
     location.pathname.startsWith("/compras");
 
   useEffect(() => {
-    if (rutaProduccionActiva) setProduccionOpen(true);
     if (rutaComercializacionActiva) setComercializacionOpen(true);
     if (rutaInventarioActiva) setInventarioOpen(true);
-  }, [rutaProduccionActiva, rutaComercializacionActiva, rutaInventarioActiva]);
+  }, [rutaComercializacionActiva, rutaInventarioActiva]);
 
   const handleLogout = () => {
     cerrarSesion();
@@ -98,12 +84,18 @@ export default function Layout({ children }) {
   };
 
   const menuItems = [
+    // ============================================================
+    // GENERAL
+    // ============================================================
     {
       grupo: "General",
       items: [{ name: "Inicio", path: "/dashboard", icon: LayoutDashboard, show: true }],
     },
+    // ============================================================
+    // GRANJAS
+    // ============================================================
     {
-      grupo: "Producción",
+      grupo: "Granjas",
       items: [
         {
           name: "Granjas",
@@ -111,31 +103,49 @@ export default function Layout({ children }) {
           icon: Building2,
           show: esSuperadmin || esAdminGranja || esProduccion,
         },
+      ],
+    },
+    // ============================================================
+    // OPERACIONES (Producción + Módulos)
+    // ============================================================
+    {
+      grupo: "Operaciones",
+      items: [
         {
           name: "Producción",
+          path: "/produccion",
           icon: Egg,
           show: esSuperadmin || esAdminGranja || esProduccion || esSanidad,
-          isOpen: produccionOpen,
-          setOpen: setProduccionOpen,
-          children: [
-            { name: "Huevos", path: "/produccion", search: "?seccion=produccion", icon: Egg },
-            { name: "Aves", path: "/aves", icon: Bird, show: moduloVisible("aves") },
-            {
-              name: "Sanidad",
-              path: "/sanidad",
-              icon: Stethoscope,
-              show:
-                moduloVisible("sanidad") &&
-                (esSuperadmin || esAdminGranja || esSanidad || esProduccion),
-            },
-            { name: "Abono", path: "/abono", icon: Wheat, show: moduloVisible("abono") },
-            { name: "Fabricación de Alimento", path: "/alimento", icon: Factory, show: moduloVisible("fabricacion_alimento") },
-            { name: "Ambiente", path: "/ambiente", icon: Thermometer, show: moduloVisible("ambiente") },
-            { name: "Faenado", path: "/faenado", icon: Bird, show: moduloVisible("faenado") },
-          ],
+        },
+        {
+          name: "Aves",
+          path: "/aves",
+          icon: Bird,
+          show: moduloVisible("aves"),
+        },
+        {
+          name: "Sanidad",
+          path: "/sanidad",
+          icon: Stethoscope,
+          show: moduloVisible("sanidad") && (esSuperadmin || esAdminGranja || esSanidad || esProduccion),
+        },
+        {
+          name: "Fabricación de Alimento",
+          path: "/alimento",
+          icon: Factory,
+          show: moduloVisible("fabricacion_alimento"),
+        },
+        {
+          name: "Abono",
+          path: "/abono",
+          icon: Wheat,
+          show: moduloVisible("abono"),
         },
       ],
     },
+    // ============================================================
+    // COMERCIALIZACIÓN (acordeón)
+    // ============================================================
     {
       grupo: "Comercialización",
       items: [
@@ -148,15 +158,16 @@ export default function Layout({ children }) {
           children: [
             { name: "POS (Tienda)", path: "/pos", icon: DollarSign, show: moduloVisible("pos") },
             { name: "Productos", path: "/productos", icon: Box },
-            { name: "Pedidos", path: "/pedidos", icon: ShoppingCart },
-            { name: "Entregas", path: "/entregas", icon: Truck },
-            { name: "Reparto", path: "/reparto", icon: Truck, show: moduloVisible("reparto") }, // 👈 NUEVO
+            { name: "Pedidos y Entregas", path: "/pedidos-entregas", icon: ShoppingCart },
             { name: "Clientes", path: "/clientes", icon: Users },
             { name: "Ventas", path: "/ventas", icon: DollarSign },
           ],
         },
       ],
     },
+    // ============================================================
+    // INVENTARIO (acordeón)
+    // ============================================================
     {
       grupo: "Inventario",
       items: [
@@ -186,6 +197,9 @@ export default function Layout({ children }) {
         },
       ],
     },
+    // ============================================================
+    // ADMINISTRACIÓN
+    // ============================================================
     {
       grupo: "Administración",
       items: [
@@ -346,6 +360,7 @@ export default function Layout({ children }) {
           })}
         </nav>
 
+        {/* AYUDA SUELTO AL FINAL */}
         <Link to="/ayuda" data-avicontrol-tour="tour-help-link" className="mx-3 mb-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-bold text-white/75 hover:bg-white/10 hover:text-white">
           <CircleHelp className="h-5 w-5" aria-hidden="true" /> Ayuda
         </Link>

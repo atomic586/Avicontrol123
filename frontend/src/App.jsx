@@ -14,7 +14,6 @@ import MisPedidos from "./pages/MisPedidos";
 import Clientes from "./pages/Clientes";
 import Insumos from "./pages/Insumos";
 import Produccion from "./pages/Produccion";
-import Pedidos from "./pages/Pedidos";
 import Ventas from "./pages/Ventas";
 import Configuracion from "./pages/Configuracion";
 import GranjaDetalle from "./pages/GranjaDetalle";
@@ -22,7 +21,6 @@ import Abono from "./pages/Abono";
 import Usuarios from "./pages/Usuarios";
 import Proveedores from "./pages/Proveedores";
 import Compras from "./pages/Compras";
-import Entregas from "./pages/Entregas";
 import Reportes from "./pages/Reportes";
 import MedicamentosAlimento from "./pages/MedicamentosAlimento";
 import GalponDetalle from "./pages/GalponDetalle";
@@ -33,13 +31,12 @@ import Aves from "./pages/Aves";
 import Sanidad from "./pages/Sanidad";
 import Notificaciones from "./pages/Notificaciones";
 import Recibos from "./pages/Recibos";
-import Ambiente from "./pages/Ambiente";
 import Precios from "./pages/Precios";
 import POS from "./pages/POS";
 import Faenado from "./pages/Faenado";
 import Alimento from "./pages/Alimento";
-import Reparto from "./pages/Reparto";
 import CentroAyuda from "./pages/CentroAyuda";
+import PedidosEntregas from "./pages/PedidosEntregas"; // 👈 MÓDULO UNIFICADO
 import { LearningAssistant } from "./learning/LearningAssistant";
 import { ModuloGate } from "./components/ModuloGate";
 import { ThemeProvider } from "./theme/ThemeContext";
@@ -86,10 +83,10 @@ function Rutas() {
       <Route path="/galpones/:id" element={<RutaAdmin><GalponDetalle /></RutaAdmin>} />
       <Route path="/lotes/:id" element={<RutaAdmin><LoteDetalle /></RutaAdmin>} />
 
-      {/* Módulo: granjas */}
+      {/* Módulo: producción */}
       <Route path="/produccion" element={<RutaAdmin><Produccion /></RutaAdmin>} />
 
-      {/* Módulo: sanidad */}
+      {/* Módulo: sanidad (incluye ambiente como pestaña interna) */}
       <Route path="/sanidad" element={
         <RutaAdmin><ModuloGate codigo="sanidad"><Sanidad /></ModuloGate></RutaAdmin>
       } />
@@ -113,11 +110,10 @@ function Rutas() {
       } />
       <Route path="/medicamentos-alimento" element={<RutaAdmin><MedicamentosAlimento /></RutaAdmin>} />
 
-      {/* Módulo: comercialización */}
+      {/* Módulo: comercialización (unificado) */}
       <Route path="/clientes" element={<RutaAdmin><Clientes /></RutaAdmin>} />
       <Route path="/productos" element={<RutaAdmin><Productos /></RutaAdmin>} />
-      <Route path="/pedidos" element={<RutaAdmin><Pedidos /></RutaAdmin>} />
-      <Route path="/entregas" element={<RutaAdmin><Entregas /></RutaAdmin>} />
+      <Route path="/pedidos-entregas" element={<RutaAdmin><PedidosEntregas /></RutaAdmin>} /> {/* 👈 UNIFICADO */}
       <Route path="/ventas" element={<RutaAdmin><Ventas /></RutaAdmin>} />
       <Route path="/insumos" element={<RutaAdmin><Insumos /></RutaAdmin>} />
       <Route path="/proveedores" element={<RutaAdmin><Proveedores /></RutaAdmin>} />
@@ -126,11 +122,6 @@ function Rutas() {
       {/* Módulo: POS */}
       <Route path="/pos" element={
         <RutaAdmin><ModuloGate codigo="pos"><POS /></ModuloGate></RutaAdmin>
-      } />
-
-      {/* Módulo: reparto */}
-      <Route path="/reparto" element={
-        <RutaAdmin><ModuloGate codigo="reparto"><Reparto /></ModuloGate></RutaAdmin>
       } />
 
       {/* Módulo: reportes avanzados */}
@@ -144,11 +135,6 @@ function Rutas() {
       {/* Módulo: notificaciones */}
       <Route path="/notificaciones" element={
         <RutaAdmin><ModuloGate codigo="notificaciones"><Notificaciones /></ModuloGate></RutaAdmin>
-      } />
-
-      {/* Módulo: ambiente */}
-      <Route path="/ambiente" element={
-        <RutaAdmin><ModuloGate codigo="ambiente"><Ambiente /></ModuloGate></RutaAdmin>
       } />
 
       {/* Módulo: precios dinámicos */}

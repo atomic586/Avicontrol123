@@ -1638,6 +1638,16 @@ class RutaReparto(models.Model):
     observaciones = models.TextField(blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
+    # 📍 NUEVOS CAMPOS DE UBICACIÓN
+    punto_partida = models.CharField(
+        max_length=255, blank=True,
+        help_text="Dirección o punto de partida de la ruta (ej: Granja Central)"
+    )
+    punto_llegada = models.CharField(
+        max_length=255, blank=True,
+        help_text="Dirección o punto final de la ruta (ej: Centro de distribución)"
+    )
+
     class Meta:
         db_table = "ruta_reparto"
         verbose_name = "Ruta de Reparto"

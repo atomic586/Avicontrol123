@@ -1020,6 +1020,10 @@ class RutaRepartoType:
     creado_en: datetime
     repartidor: Optional[UsuarioType]
 
+    # 📍 NUEVOS CAMPOS DE UBICACIÓN
+    punto_partida: str
+    punto_llegada: str
+
     @strawberry.field
     def total_paradas(self) -> int:
         return self.paradas.count()

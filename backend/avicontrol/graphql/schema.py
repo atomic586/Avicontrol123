@@ -401,11 +401,23 @@ class Query:
             return Usuario.objects.filter(pk=id, granja_id=user.granja_id).first()
         raise ValueError("No tienes permiso para ver usuarios.")
 
-    # ---- CLIENTES ----
+   # ---- CLIENTES ----
     @strawberry.field
-    def clientes(self, info: Info, busqueda: Optional[str] = None) -> List[ClienteType]:
+    def clientes(
+        self, info: Info,
+        busqueda: Optional[str] = None,
+        granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
+    ) -> List[ClienteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
-        granja = _granja_por_defecto(info)
+        
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        
         qs = Cliente.objects.filter(granja=granja)
         if busqueda:
             qs = qs.filter(
@@ -416,12 +428,12 @@ class Query:
             )
         return list(qs)
 
+
     @strawberry.field
     def cliente(self, info: Info, id: strawberry.ID) -> Optional[ClienteType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
         granja = _granja_por_defecto(info)
         return Cliente.objects.filter(pk=id, granja=granja).first()
-
     # ---- GRANJAS ----
     @strawberry.field
     def granjas(self, info: Info) -> List[GranjaType]:
@@ -838,57 +850,60 @@ class Query:
         estado: Optional[str] = None,
         fecha: Optional[date] = None,
         cliente_id: Optional[strawberry.ID] = None,
+        granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
     ) -> List[PedidoCompletoType]:
-        granja = _granja_por_defecto(info)
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        
+        # Si viene granja_id, validar acceso y usarla
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        
         qs = Pedido.objects.filter(granja=granja).select_related("cliente").prefetch_related("detalles__producto")
+        
         if estado:
             qs = qs.filter(estado=estado)
         if fecha:
             qs = qs.filter(fecha_pedido=fecha)
         if cliente_id:
             qs = qs.filter(cliente_id=cliente_id)
+        
         return list(qs)
-
-    @strawberry.field
-    def pedido(self, info: Info, id: strawberry.ID) -> Optional[PedidoCompletoType]:
-        granja = _granja_por_defecto(info)
-        return (
-            Pedido.objects.select_related("cliente")
-            .prefetch_related("detalles__producto")
-            .filter(pk=id, granja=granja)
-            .first()
-        )
-
-    @strawberry.field
-    def detalles_pedido(
-        self, info: Info, pedido_id: strawberry.ID
-    ) -> List[DetallePedidoCompletoType]:
-        granja = _granja_por_defecto(info)
-        return list(
-            DetallePedido.objects.filter(pedido_id=pedido_id, pedido__granja=granja)
-            .select_related("producto")
-        )
-
     # ---- VENTAS ----
     @strawberry.field
     def ventas(
-      self, info: Info,
-      cliente_id: Optional[strawberry.ID] = None,
-      granja_id: Optional[strawberry.ID] = None,  # ✅ NUEVO
+        self, info: Info,
+        cliente_id: Optional[strawberry.ID] = None,
+        granja_id: Optional[strawberry.ID] = None,
+        fecha_desde: Optional[date] = None,
+        fecha_hasta: Optional[date] = None,
     ) -> List[VentaCompletaType]:
-      user = usuario_desde_request(info.context.request)
-      if not user:
-         raise ValueError("No autenticado.")
-      if granja_id and user.es_superadmin:
-         qs = Venta.objects.filter(granja_id=granja_id)
-      elif user.es_superadmin:
-          qs = Venta.objects.all()
-      else:
-          qs = Venta.objects.filter(granja=user.granja)
-      qs = qs.select_related("pedido__cliente")
-      if cliente_id:
-          qs = qs.filter(pedido__cliente_id=cliente_id)
-      return list(qs)
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        
+        qs = Venta.objects.filter(granja=granja).select_related("pedido__cliente")
+        if cliente_id:
+            qs = qs.filter(pedido__cliente_id=cliente_id)
+        if fecha_desde:
+            qs = qs.filter(fecha__gte=fecha_desde)
+        if fecha_hasta:
+            qs = qs.filter(fecha__lte=fecha_hasta)
+        return list(qs.order_by("-fecha", "-id"))
 
     @strawberry.field
     def historial_cliente(
@@ -1592,15 +1607,28 @@ class Query:
     # ============================================================
     # REPARTO A DOMICILIO (FASE 9.2)
     # ============================================================
+        # ============================================================
+    # QUERIES: REPARTO
+    # ============================================================
+
     @strawberry.field
     def rutas_reparto(
         self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
         fecha_desde: Optional[date] = None,
         fecha_hasta: Optional[date] = None,
         estado: Optional[str] = None,
     ) -> List[RutaRepartoType]:
         _verificar_modulo(info, "reparto")
-        granja = _granja_por_defecto(info)
+        
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        
         qs = RutaReparto.objects.filter(granja=granja).select_related("repartidor")
         if fecha_desde:
             qs = qs.filter(fecha__gte=fecha_desde)
@@ -1609,6 +1637,7 @@ class Query:
         if estado:
             qs = qs.filter(estado=estado)
         return list(qs.order_by("-fecha", "-id"))
+
 
     @strawberry.field
     def ruta_reparto(self, info: Info, id: strawberry.ID) -> Optional[RutaRepartoType]:
@@ -1621,6 +1650,7 @@ class Query:
             .first()
         )
 
+
     @strawberry.field
     def paradas_ruta(self, info: Info, ruta_id: strawberry.ID) -> List[ParadaRutaType]:
         _verificar_modulo(info, "reparto")
@@ -1632,10 +1662,22 @@ class Query:
             .order_by("orden")
         )
 
+
     @strawberry.field
-    def pedidos_sin_ruta(self, info: Info) -> List[PedidoCompletoType]:
+    def pedidos_sin_ruta(
+        self, info: Info,
+        granja_id: Optional[strawberry.ID] = None,  # 👈 NUEVO ARGUMENTO
+    ) -> List[PedidoCompletoType]:
         _verificar_modulo(info, "reparto")
-        granja = _granja_por_defecto(info)
+        
+        if granja_id:
+            requerir_acceso_granja(info, granja_id)
+            granja = Granja.objects.filter(pk=granja_id).first()
+            if not granja:
+                raise ValueError("Granja no encontrada.")
+        else:
+            granja = _granja_por_defecto(info)
+        
         return list(
             Pedido.objects.filter(
                 granja=granja, estado__in=["pendiente", "confirmado"],
@@ -4167,6 +4209,10 @@ class Mutation:
     # ============================================================
     # MUTATIONS: REPARTO A DOMICILIO (FASE 9.2)
     # ============================================================
+    # ============================================================
+# MUTATIONS: REPARTO
+# ============================================================
+
     @strawberry.mutation
     def crear_ruta_reparto(
         self, info: Info,
@@ -4175,6 +4221,8 @@ class Mutation:
         repartidor_id: Optional[strawberry.ID] = None,
         vehiculo: str = "",
         observaciones: str = "",
+        punto_partida: str = "",
+        punto_llegada: str = "",
         paradas: Optional[List[ParadaRutaInput]] = None,
     ) -> RutaRepartoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas"])
@@ -4194,7 +4242,10 @@ class Mutation:
             ruta = RutaReparto.objects.create(
                 granja=granja, fecha=fecha, nombre=nombre,
                 repartidor=repartidor, vehiculo=vehiculo,
-                observaciones=observaciones, estado="planificada",
+                observaciones=observaciones,
+                punto_partida=punto_partida,
+                punto_llegada=punto_llegada,
+                estado="planificada",
             )
             if paradas:
                 for idx, p in enumerate(paradas):
@@ -4213,6 +4264,7 @@ class Mutation:
                         pedido.save(update_fields=["estado"])
 
         return RutaReparto.objects.select_related("repartidor").get(pk=ruta.pk)
+
 
     @strawberry.mutation
     def agregar_parada_ruta(
@@ -4245,6 +4297,7 @@ class Mutation:
             pedido.save(update_fields=["estado"])
         return parada
 
+
     @strawberry.mutation
     def iniciar_ruta(self, info: Info, ruta_id: strawberry.ID) -> RutaRepartoType:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_ventas", "repartidor"])
@@ -4263,6 +4316,7 @@ class Mutation:
             ruta.save(update_fields=["estado"])
             ruta.paradas.update(estado="en_ruta")
         return ruta
+
 
     @strawberry.mutation
     def marcar_entrega(
@@ -4295,7 +4349,6 @@ class Mutation:
             if entregado:
                 parada.pedido.estado = "entregado"
                 parada.pedido.save(update_fields=["estado"])
-                # Registrar la venta si no existe
                 if not Venta.objects.filter(pedido=parada.pedido).exists():
                     Venta.objects.create(
                         granja=granja, pedido=parada.pedido,
@@ -4305,6 +4358,7 @@ class Mutation:
                     )
 
         return parada
+
 
     @strawberry.mutation
     def completar_ruta(self, info: Info, ruta_id: strawberry.ID) -> RutaRepartoType:
