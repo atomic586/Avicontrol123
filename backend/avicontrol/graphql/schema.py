@@ -823,18 +823,23 @@ class Query:
 
     @strawberry.field
     def lote(self, info: Info, id: strawberry.ID) -> Optional[LoteType]:
-        granja = _granja_por_defecto(info)
-        return Lote.objects.filter(pk=id, granja=granja).first()
+        user = usuario_desde_request(info.context.request)
+        if not user:
+            raise ValueError("No autenticado.")
+        lote = Lote.objects.select_related("granja", "galpon").filter(pk=id).first()
+        if lote:
+            requerir_acceso_granja(info, lote.granja_id)
+        return lote
 
     @strawberry.field
     def movimientos_aves_lote(
         self, info: Info, lote_id: strawberry.ID
     ) -> List[MovimientoAveType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
-        granja = _granja_por_defecto(info)
-        lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
+        lote = Lote.objects.select_related("granja").filter(pk=lote_id).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
+        requerir_acceso_granja(info, lote.granja_id)
         return list(MovimientoAve.objects.filter(lote=lote).order_by("-fecha", "-id"))
 
     @strawberry.field
@@ -872,10 +877,10 @@ class Query:
     @strawberry.field
     def consumos_lote(self, info: Info, lote_id: strawberry.ID) -> List[ConsumoInsumoType]:
         requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion", "encargado_almacen"])
-        granja = _granja_por_defecto(info)
-        lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
+        lote = Lote.objects.select_related("granja").filter(pk=lote_id).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
+        requerir_acceso_granja(info, lote.granja_id)
         return list(ConsumoInsumo.objects.filter(lote=lote).order_by("-fecha"))
 
     @strawberry.field
@@ -2231,8 +2236,8 @@ class Mutation:
     ) -> LoginClientePayload:
         if len(password) < 8:
             raise ValueError("La contraseña debe tener al menos 8 caracteres.")
-        if not Granja.objects.filter(pk=granja_id).exists():
-            raise ValueError("Granja no encontrada.")
+        if not Granja.objects.filter(pk=granja_id, activo=True).exists():
+            raise ValueError("Granja no encontrada o inactiva.")
         email = email.strip().lower()
         dni = dni.strip()
         if Cliente.objects.filter(email__iexact=email).exists():
@@ -2533,10 +2538,13 @@ class Mutation:
             raise ValueError(f"Etapa inválida: {etapa}")
         if cantidad_aves <= 0:
             raise ValueError("La cantidad inicial de aves debe ser mayor a cero.")
-        if cantidad_aves > galpon.capacidad_aves:
+        aves_ocupadas = galpon.aves_actuales
+        capacidad_disponible = max(0, galpon.capacidad_aves - aves_ocupadas)
+        if cantidad_aves > capacidad_disponible:
             raise ValueError(
-                f"La cantidad ({cantidad_aves}) supera la capacidad del galpón "
-                f"'{galpon.codigo}' que es de {galpon.capacidad_aves} aves."
+                f"La cantidad ({cantidad_aves}) supera la capacidad disponible del galpón "
+                f"'{galpon.codigo}': {capacidad_disponible} aves disponibles "
+                f"de {galpon.capacidad_aves}."
             )
         if Lote.objects.filter(granja=granja, codigo=codigo).exists():
             raise ValueError(f"Ya existe un lote con el código '{codigo}' en esta granja.")
@@ -2559,11 +2567,12 @@ class Mutation:
         cantidad: int, fecha: date, motivo: str = "",
         lote_destino_id: Optional[strawberry.ID] = None,
     ) -> MovimientoAveType:
-        requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
-        granja = _granja_por_defecto(info)
-        lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
+        usuario = requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
+        lote = Lote.objects.select_related("granja", "galpon").filter(pk=lote_id).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
+        if not usuario.es_superadmin and str(usuario.granja_id) != str(lote.granja_id):
+            raise ValueError("No tienes permiso para registrar movimientos en este lote.")
         tipos_validos = {t[0] for t in MovimientoAve.TIPOS}
         if tipo not in tipos_validos:
             raise ValueError(f"Tipo inválido: {tipo}")
@@ -2579,9 +2588,13 @@ class Mutation:
         if tipo == "traslado_salida":
             if not lote_destino_id:
                 raise ValueError("Debes indicar el lote destino para un traslado.")
-            destino = Lote.objects.filter(pk=lote_destino_id, granja=granja).first()
+            destino = Lote.objects.select_related("granja").filter(pk=lote_destino_id).first()
             if not destino:
                 raise ValueError("Lote destino no encontrado.")
+            if not usuario.es_superadmin and str(usuario.granja_id) != str(destino.granja_id):
+                raise ValueError("No tienes permiso para usar el lote destino.")
+            if destino.granja_id != lote.granja_id:
+                raise ValueError("El lote destino debe pertenecer a la misma granja.")
             if destino.pk == lote.pk:
                 raise ValueError("El lote destino no puede ser el mismo lote.")
         with transaction.atomic():
@@ -2621,11 +2634,12 @@ class Mutation:
 
     @strawberry.mutation
     def avanzar_etapa_lote(self, info: Info, lote_id: strawberry.ID) -> LoteType:
-        requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
-        granja = _granja_por_defecto(info)
-        lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
+        usuario = requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
+        lote = Lote.objects.select_related("granja").filter(pk=lote_id).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
+        if not usuario.es_superadmin and str(usuario.granja_id) != str(lote.granja_id):
+            raise ValueError("No tienes permiso para avanzar la etapa de este lote.")
         orden = ["cria", "recria", "postura", "descarte"]
         try:
             idx = orden.index(lote.etapa)
@@ -2763,11 +2777,12 @@ class Mutation:
         huevos_primera: int = 0, huevos_segunda: int = 0,
         huevos_tercera: int = 0, huevos_descartados: int = 0,
     ) -> ProduccionType:
-        requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
-        granja = _granja_por_defecto(info)
-        lote = Lote.objects.filter(pk=lote_id, granja=granja).first()
+        usuario = requerir_rol(info, ["superadmin", "admin_granja", "encargado_produccion"])
+        lote = Lote.objects.select_related("granja").filter(pk=lote_id).first()
         if not lote:
             raise ValueError("Lote no encontrado.")
+        if not usuario.es_superadmin and str(usuario.granja_id) != str(lote.granja_id):
+            raise ValueError("No tienes permiso para registrar producción en este lote.")
         with transaction.atomic():
             existente = Produccion.objects.select_for_update().filter(
                 lote=lote, fecha=fecha

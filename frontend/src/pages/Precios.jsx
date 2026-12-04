@@ -415,7 +415,7 @@ function TabCostos() {
   const [loteSeleccionado, setLoteSeleccionado] = useState(null);
 
   const { data: dataLotes } = useQuery(GET_LOTES);
-  const { data: dataCostos, loading, refetch } = useQuery(GET_COSTOS_LOTE, {
+  const { data: dataCostos, loading } = useQuery(GET_COSTOS_LOTE, {
     variables: { loteId: loteSeleccionado?.id },
     skip: !loteSeleccionado,
   });

@@ -121,7 +121,7 @@ export default function Abono() {
 // ============================================================
 // TAB 1: PRODUCCIÓN DE ABONO
 // ============================================================
-function TabProduccion({ filtroGranja, filtroGalpon }) {
+function TabProduccion({ filtroGranja, filtroGalpon: _filtroGalpon }) {
   const [pagina, setPagina] = useState(1);
   const [filtroEstado, setFiltroEstado] = useState("");
   const [modalOpen, setModalOpen] = useState(false);

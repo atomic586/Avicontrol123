@@ -215,13 +215,16 @@ export default function Dashboard() {
     .padStart(2, "0")}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7 pb-8">
       {/* ---- HEADER ---- */}
-      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
+      <div className="relative overflow-hidden rounded-3xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 shadow-sm sm:p-8">
+        <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full bg-[var(--accent)] opacity-[0.12] blur-3xl" />
+        <div className="relative flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-2xl md:text-3xl font-black text-[var(--text-primary)] flex items-center gap-3">
-            <SaludoIcon className={`w-8 h-8 ${saludo.color}`} />
-            {saludo.texto}, {userName} 👋
+          <p className="mb-2 text-xs font-black uppercase tracking-[0.2em] text-[var(--text-secondary)]">Resumen de operaciones</p>
+          <h1 className="text-3xl md:text-4xl font-black text-[var(--text-primary)] flex items-center gap-3 tracking-tight">
+            <SaludoIcon className={`h-8 w-8 ${saludo.color}`} />
+            {saludo.texto}, {userName}
           </h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1 flex items-center gap-2 flex-wrap">
             <Calendar className="w-4 h-4" />
@@ -244,6 +247,11 @@ export default function Dashboard() {
               </>
             )}
           </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/produccion" className="btn-primary"><Egg className="h-4 w-4" /> Producción</Link>
+          {puedeVerVentas && <Link to="/ventas" className="btn-secondary"><ShoppingCart className="h-4 w-4" /> Ventas</Link>}
+        </div>
         </div>
       </div>
 

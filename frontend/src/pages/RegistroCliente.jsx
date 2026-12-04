@@ -12,7 +12,7 @@ import { useClienteAuth } from "../auth/ClienteAuthContext";
 
 const GRANJAS_PUBLICAS = gql`
   query GranjasPublicas {
-    granjas {
+    granjasPublicas {
       id
       codigo
       nombre
@@ -38,7 +38,7 @@ export default function RegistroCliente() {
   const [registroMutation, { loading: creando }] = useMutation(REGISTRO_CLIENTE);
   const [solicitarActivacion, { loading: solicitando }] = useMutation(SOLICITAR_ACTIVACION_CLIENTE);
   const [confirmarActivacion, { loading: confirmando }] = useMutation(CONFIRMAR_ACTIVACION_CLIENTE);
-  const { data: dataGranjas, loading: cargandoGranjas } = useQuery(GRANJAS_PUBLICAS, { fetchPolicy: "cache-first" });
+  const { data: dataGranjas, loading: cargandoGranjas } = useQuery(GRANJAS_PUBLICAS, { fetchPolicy: "network-only" });
 
   const onChange = (e) => setForm({ ...form, [e.target.name]: e.target.value });
 
@@ -121,7 +121,7 @@ export default function RegistroCliente() {
       <label className={ETIQUETA} htmlFor="granjaId">Granja *</label>
       <select id="granjaId" className={CAMPO} value={granjaId} onChange={(e) => setGranjaId(e.target.value)} required disabled={cargandoGranjas}>
         <option value="">{cargandoGranjas ? "Cargando granjas..." : "Selecciona una granja"}</option>
-        {dataGranjas?.granjas?.map((g) => (
+        {dataGranjas?.granjasPublicas?.map((g) => (
           <option key={g.id} value={g.id}>{g.codigo} — {g.nombre}</option>
         ))}
       </select>

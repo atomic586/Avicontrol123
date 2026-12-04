@@ -193,19 +193,23 @@ export default function Usuarios() {
 
   // Verificar si hay algún filtro activo
   const hayFiltrosActivos = filtroTexto || filtroRol || filtroEstado || filtroGranja;
+  const usuariosActivos = usuarios.filter((u) => u.activo).length;
+  const rolesAsignados = new Set(usuarios.flatMap((u) => u.roles?.map((r) => r.codigo) ?? [])).size;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7 pb-8">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-black text-[var(--text-primary)] tracking-tight flex items-center gap-3">
-            <UserCog className="w-8 h-8 text-[var(--accent)]" /> Usuarios
-          </h1>
+        <div className="flex items-start gap-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 shadow-sm sm:p-7">
+          <div className="rounded-2xl bg-[var(--accent)]/15 p-3 text-[var(--accent)]"><UserCog className="h-7 w-7" /></div>
+          <div>
+          <p className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-[var(--text-secondary)]">Administración</p>
+          <h1 className="text-3xl md:text-4xl font-black text-[var(--text-primary)] tracking-tight">Usuarios</h1>
           <p className="text-[var(--text-secondary)] text-base mt-1 font-medium">
             {esSuperadmin
               ? "Administra todos los usuarios de la plataforma"
               : "Usuarios registrados en tu granja"}
           </p>
+        </div>
         </div>
         {esSuperadmin && (
           <button onClick={abrirCrear} className="btn-primary">
@@ -214,8 +218,21 @@ export default function Usuarios() {
         )}
       </div>
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {[
+          { label: "Usuarios registrados", value: usuarios.length, icon: User, tone: "text-blue-600 bg-blue-500/10" },
+          { label: "Cuentas activas", value: usuariosActivos, icon: Shield, tone: "text-emerald-600 bg-emerald-500/10" },
+          { label: "Roles en uso", value: rolesAsignados, icon: UserCog, tone: "text-amber-600 bg-amber-500/10" },
+        ].map(({ label, value, icon: Icon, tone }) => (
+          <div key={label} className="flex items-center gap-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 shadow-sm">
+            <div className={`rounded-xl p-3 ${tone}`}><Icon className="h-5 w-5" /></div>
+            <div><p className="text-2xl font-black text-[var(--text-primary)]">{value}</p><p className="text-xs font-semibold text-[var(--text-secondary)]">{label}</p></div>
+          </div>
+        ))}
+      </div>
+
       {/* --- BARRA DE FILTROS --- */}
-      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-4 shadow-sm">
+      <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl p-5 shadow-sm">
         <div className="flex flex-col lg:flex-row gap-4 items-end">
           
           {/* Búsqueda por texto */}
@@ -305,7 +322,7 @@ export default function Usuarios() {
       ) : (
         <div className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl overflow-hidden shadow-sm">
           <div className="overflow-x-auto">
-            <table className="w-full text-base">
+            <table className="w-full text-sm">
               <thead className="bg-[var(--bg-main)] text-[var(--text-secondary)] text-sm uppercase tracking-wider">
                 <tr>
                   <th className="text-left p-4 font-bold">Usuario</th>

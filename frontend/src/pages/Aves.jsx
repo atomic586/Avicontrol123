@@ -182,7 +182,7 @@ export default function Aves() {
 // ============================================================
 // TAB 1: INVENTARIO
 // ============================================================
-function TabInventario({ filtroGranja, filtroGalpon, esSuperadmin }) {
+function TabInventario({ filtroGranja, filtroGalpon }) {
   const [filtroEtapa, setFiltroEtapa] = useState("");
   const [isMuerteModalOpen, setIsMuerteModalOpen] = useState(false);
   const [loteSeleccionado, setLoteSeleccionado] = useState(null);
@@ -570,7 +570,7 @@ function ModalRegistrarVentaAve({ lotes, loteDefault, onClose, onSuccess }) {
     return `REC-AV-${String(ultimoNumero + 1).padStart(4, "0")}`;
   };
 
-  const [numeroRecibo, setNumeroRecibo] = useState(generarNumeroRecibo());
+  const [numeroRecibo] = useState(generarNumeroRecibo());
 
   const [registrarVenta, { loading: guardandoVenta }] = useMutation(REGISTRAR_VENTA_AVE);
   const [crearRecibo, { loading: guardandoRecibo }] = useMutation(CREAR_RECIBO);

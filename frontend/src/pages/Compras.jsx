@@ -15,7 +15,7 @@ export default function Compras() {
 
   const { data, loading, error: qError, refetch } = useQuery(COMPRAS_QUERY, { fetchPolicy: "network-only" });
   const { data: dataProveedores } = useQuery(PROVEEDORES_QUERY);
-  const { data: dataInsumos } = useQuery(INSUMOS_PARA_COMPRA);
+  const { data: dataInsumos, refetch: refetchInsumos } = useQuery(INSUMOS_PARA_COMPRA, { fetchPolicy: "network-only" });
 
   const [registrar, { loading: guardando }] = useMutation(REGISTRAR_COMPRA);
 
@@ -45,7 +45,7 @@ export default function Compras() {
         },
       });
       setModalOpen(false);
-      refetch();
+      await Promise.all([refetch(), refetchInsumos()]);
     } catch (err) {
       setError(err.message);
     }
@@ -134,7 +134,7 @@ export default function Compras() {
                 <select className="input-field flex-1" value={d.insumoId} onChange={(e) => actualizarLinea(idx, "insumoId", e.target.value)}>
                   <option value="">Insumo</option>
                   {dataInsumos?.insumos?.map((i) => (
-                    <option key={i.id} value={i.id}>{i.nombre}</option>
+                    <option key={i.id} value={i.id}>{i.nombre} · Stock actual: {Number(i.stock).toLocaleString("es-BO")}</option>
                   ))}
                 </select>
                 <input type="number" step="0.01" className="input-field w-20" placeholder="Cant." value={d.cantidad} onChange={(e) => actualizarLinea(idx, "cantidad", e.target.value)} min="0.01" />

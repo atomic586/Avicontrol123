@@ -113,7 +113,7 @@ export default function POS() {
   const [ventaCompletada, setVentaCompletada] = useState(null);
 
   const { data: dataProductos, loading: loadingProductos, refetch: refetchProductos } = useQuery(GET_PRODUCTOS_POS);
-  const { data: dataClientes, refetch: refetchClientes } = useQuery(GET_CLIENTES_POS);
+  const { data: dataClientes } = useQuery(GET_CLIENTES_POS);
   const { data: dataGranja } = useQuery(GET_GRANJA_ACTUAL);
 
   const productos = dataProductos?.productos || [];
@@ -341,7 +341,6 @@ export default function POS() {
               },
             });
           }}
-          onClienteCreado={() => refetchClientes()}
           cobrando={cobrando}
         />
       )}
@@ -359,15 +358,13 @@ export default function POS() {
 // ============================================================
 // MODAL DE COBRO
 // ============================================================
-function ModalCobro({ total, clientes, onClose, onCobrar, onClienteCreado, cobrando }) {
+function ModalCobro({ total, clientes, onClose, onCobrar, cobrando }) {
   const [formaPago, setFormaPago] = useState("efectivo");
   const [modoCliente, setModoCliente] = useState("anonimo"); // "anonimo" | "existente" | "nuevo"
   const [clienteId, setClienteId] = useState("");
   const [busquedaCliente, setBusquedaCliente] = useState("");
   const [nuevoCliente, setNuevoCliente] = useState({ nombres: "", apellidos: "", dni: "", telefono: "" });
   const [errorMsg, setErrorMsg] = useState("");
-
-  const [crearClienteRapido, { loading: creandoCliente }] = useMutation(CREAR_CLIENTE_RAPIDO);
 
   const clientesFiltrados = useMemo(() => {
     if (!busquedaCliente.trim()) return clientes;
@@ -599,7 +596,9 @@ function ModalExito({ data, onClose }) {
     if (granja?.logoFinal) {
       try {
         doc.addImage(granja.logoFinal, "PNG", 14, 10, 25, 25);
-      } catch (e) {}
+      } catch {
+        // Ignora logos no compatibles con jsPDF para que el recibo se genere igualmente.
+      }
     }
     doc.setFontSize(16);
     doc.setFont(undefined, "bold");

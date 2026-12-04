@@ -273,6 +273,7 @@ export default function GalponDetalle() {
         open={modalLote}
         onClose={() => setModalLote(false)}
         galponId={id}
+        capacidadDisponible={Math.max(0, galpon.capacidadAves - totalAves)}
         onSuccess={() => refetch()}
       />
     </div>
@@ -282,7 +283,7 @@ export default function GalponDetalle() {
 // ============================================================
 // MODAL CREAR LOTE
 // ============================================================
-function ModalLoteRapido({ open, onClose, galponId, onSuccess }) {
+function ModalLoteRapido({ open, onClose, galponId, capacidadDisponible, onSuccess }) {
   const [form, setForm] = useState({
     codigo: "",
     raza: "Hy-Line Brown",
@@ -302,6 +303,9 @@ function ModalLoteRapido({ open, onClose, galponId, onSuccess }) {
     if (!form.codigo.trim()) { setError("El código es obligatorio."); return; }
     if (!form.cantidadAves || parseInt(form.cantidadAves) <= 0) {
       setError("La cantidad debe ser mayor a cero."); return;
+    }
+    if (parseInt(form.cantidadAves, 10) > capacidadDisponible) {
+      setError(`La capacidad disponible de este galpón es ${capacidadDisponible} aves.`); return;
     }
 
     try {
@@ -358,8 +362,8 @@ function ModalLoteRapido({ open, onClose, galponId, onSuccess }) {
           </div>
 
           <div>
-            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1 block">Cantidad de aves *</label>
-            <input type="number" className="input-field" placeholder="Ej: 500" value={form.cantidadAves} onChange={(e) => setForm({ ...form, cantidadAves: e.target.value })} min="1" />
+            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 mb-1 block">Cantidad de aves * (disponibles: {capacidadDisponible})</label>
+            <input type="number" className="input-field" placeholder="Ej: 500" value={form.cantidadAves} onChange={(e) => setForm({ ...form, cantidadAves: e.target.value })} min="1" max={capacidadDisponible} />
           </div>
 
           <div>

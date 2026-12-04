@@ -102,7 +102,7 @@ export default function Layout({ children }) {
     // GRANJAS
     // ============================================================
     {
-      grupo: "Granjas",
+      grupo: "Infraestructura",
       items: [
         {
           name: "Granjas",
@@ -116,16 +116,16 @@ export default function Layout({ children }) {
     // OPERACIONES (Producción + Módulos)
     // ============================================================
     {
-      grupo: "Operaciones",
+      grupo: "Producción",
       items: [
         {
-          name: "Producción",
+          name: "Producción de huevos",
           path: "/produccion",
           icon: Egg,
           show: esSuperadmin || esAdminGranja || esProduccion || esSanidad,
         },
         {
-          name: "Aves",
+          name: "Gestión de aves",
           path: "/aves",
           icon: Bird,
           show: moduloVisible("aves"),
@@ -137,13 +137,13 @@ export default function Layout({ children }) {
           show: moduloVisible("sanidad") && (esSuperadmin || esAdminGranja || esSanidad || esProduccion),
         },
         {
-          name: "Fabricación de Alimento",
+          name: "Alimento y formulación",
           path: "/alimento",
           icon: Factory,
           show: moduloVisible("fabricacion_alimento"),
         },
         {
-          name: "Abono",
+          name: "Abono orgánico",
           path: "/abono",
           icon: Wheat,
           show: moduloVisible("abono"),

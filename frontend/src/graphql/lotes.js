@@ -58,8 +58,7 @@ export const LOTE_DETALLE_QUERY = gql`
       fecha
       cantidad
       observaciones
-      insumoId
-      creadoEn
+      insumo { id nombre }
     }
   }
 `;

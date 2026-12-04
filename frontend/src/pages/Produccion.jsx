@@ -298,7 +298,8 @@ function TabHuevos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usu
 
   const onChange = (e) => {
     const { name, value } = e.target;
-    setForm({ ...form, [name]: ["granjaId", "galponId", "loteId", "fecha"].includes(name) ? value : value === "" ? "" : parseInt(value) || 0 });
+    const camposTexto = ["granjaId", "galponId", "loteId", "fecha", "huevosPrimera", "huevosSegunda", "huevosTercera", "huevosDescartados"];
+    setForm({ ...form, [name]: camposTexto.includes(name) ? value : value === "" ? "" : parseInt(value, 10) || 0 });
   };
 
   const handleFocus = (e) => { if (e.target.value === 0 || e.target.value === "0") e.target.value = ""; };
@@ -308,15 +309,19 @@ function TabHuevos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usu
     e.preventDefault();
     setError(""); setExito("");
     if (!form.granjaId || !form.galponId || !form.loteId) return setError("Completa granja, galpón y lote.");
+    const cantidades = [form.huevosPrimera, form.huevosSegunda, form.huevosTercera, form.huevosDescartados].map((v) => Number(v || 0));
+    if (cantidades.some((v) => !Number.isSafeInteger(v) || v < 0 || v > 2147483647)) {
+      return setError("Ingresa cantidades enteras entre 0 y 2.147.483.647.");
+    }
     try {
-      await registrar({ variables: { loteId: form.loteId, fecha: getHoy(), huevosPrimera: form.huevosPrimera || 0, huevosSegunda: form.huevosSegunda || 0, huevosTercera: form.huevosTercera || 0, huevosDescartados: form.huevosDescartados || 0 } });
+      await registrar({ variables: { loteId: form.loteId, fecha: getHoy(), huevosPrimera: cantidades[0], huevosSegunda: cantidades[1], huevosTercera: cantidades[2], huevosDescartados: cantidades[3] } });
       setExito("Registro guardado.");
       setForm({ ...FORM_HUEVOS_VACIO, fecha: getHoy(), granjaId: form.granjaId, galponId: form.galponId, loteId: form.loteId });
       refetch(); setTimeout(() => setExito(""), 4000);
     } catch (err) { setError(err.message); }
   };
 
-  const total = (parseInt(form.huevosPrimera) || 0) + (parseInt(form.huevosSegunda) || 0) + (parseInt(form.huevosTercera) || 0) + (parseInt(form.huevosDescartados) || 0);
+  const total = [form.huevosPrimera, form.huevosSegunda, form.huevosTercera, form.huevosDescartados].reduce((sum, value) => sum + (Number(value) || 0), 0);
   const totalHuevos = producciones.reduce((a, p) => a + (p.total || 0), 0);
   const totalPaginas = Math.ceil(producciones.length / REGISTROS_POR_PAGINA);
   const inicio = (pagina - 1) * REGISTROS_POR_PAGINA;
@@ -356,10 +361,10 @@ function TabHuevos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usu
               <input type="date" name="fecha" className="input-field" value={form.fecha} onChange={onChange} required />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">1ra</label><input type="number" name="huevosPrimera" className="input-field text-center font-bold" value={form.huevosPrimera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
-              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">2da</label><input type="number" name="huevosSegunda" className="input-field text-center font-bold" value={form.huevosSegunda} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
-              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">3ra</label><input type="number" name="huevosTercera" className="input-field text-center font-bold" value={form.huevosTercera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
-              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Desc.</label><input type="number" name="huevosDescartados" className="input-field text-center font-bold" value={form.huevosDescartados} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">1ra</label><input type="number" step="1" max="2147483647" name="huevosPrimera" className="input-field text-center font-bold" value={form.huevosPrimera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">2da</label><input type="number" step="1" max="2147483647" name="huevosSegunda" className="input-field text-center font-bold" value={form.huevosSegunda} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">3ra</label><input type="number" step="1" max="2147483647" name="huevosTercera" className="input-field text-center font-bold" value={form.huevosTercera} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
+              <div><label className="text-xs font-bold text-gray-500 uppercase mb-1 block">Desc.</label><input type="number" step="1" max="2147483647" name="huevosDescartados" className="input-field text-center font-bold" value={form.huevosDescartados} onChange={onChange} onFocus={handleFocus} onBlur={handleBlur} min="0" placeholder="0" /></div>
             </div>
             <div className="bg-brand-50 p-4 rounded-xl border border-brand-100">
               <p className="text-xs font-bold text-brand-700 uppercase">Total</p>
@@ -426,7 +431,7 @@ function TabHuevos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usu
 // ============================================================
 // TAB 2: MOVIMIENTOS DE AVES
 // ============================================================
-function TabMovimientos({ filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usuario }) {
+function TabMovimientos({ filtroGranja: _filtroGranja, filtroLote, esSuperadmin, puedeRegistrar, usuario }) {
   const [form, setForm] = useState(FORM_MOVIMIENTO_VACIO);
   const [error, setError] = useState("");
   const [exito, setExito] = useState("");

@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
-import { useQuery } from "@apollo/client/react";
+import { useQuery, useMutation } from "@apollo/client/react";
 import { gql } from "@apollo/client";
 import { useSearchParams } from "react-router-dom";
-import { Package, Search, Plus, Edit2, Trash2, Filter, AlertTriangle } from "lucide-react";
+import { Package, Search, Plus, AlertTriangle, Boxes, X } from "lucide-react";
 import Modal from "../components/Modal";
+import { useAuth } from "../auth/AuthContext";
 
 // 1. QUERY PARA TRAER LOS INSUMOS
 const INSUMOS_QUERY = gql`
@@ -21,12 +22,22 @@ const INSUMOS_QUERY = gql`
   }
 `;
 
-// 2. MUTACIONES (Ajusta según tu backend si necesitas crear/eliminar)
-// Por ahora solo mostraremos la tabla y el filtro.
-// const CREAR_INSUMO = gql`...`
-// const ELIMINAR_INSUMO = gql`...`
+const CREAR_INSUMO = gql`
+  mutation CrearInsumo($nombre: String!, $tipo: String!, $presentacion: String!, $stock: Decimal!, $stockMinimo: Decimal!, $precioUnitario: Decimal!, $fechaVencimiento: Date) {
+    crearInsumo(nombre: $nombre, tipo: $tipo, presentacion: $presentacion, stock: $stock, stockMinimo: $stockMinimo, precioUnitario: $precioUnitario, fechaVencimiento: $fechaVencimiento) {
+      id nombre tipo stock
+    }
+  }
+`;
+
+const FORM_VACIO = { nombre: "", tipo: "alimento", presentacion: "", stock: "0", stockMinimo: "0", precioUnitario: "0", fechaVencimiento: "" };
 
 export default function Insumos() {
+  const { tieneRol } = useAuth();
+  const puedeCrear = tieneRol(["superadmin", "admin_granja", "encargado_almacen"]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [form, setForm] = useState(FORM_VACIO);
+  const [errorFormulario, setErrorFormulario] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   
   // Estados locales
@@ -44,8 +55,25 @@ export default function Insumos() {
   }, [searchParams]);
 
   // Query
-  const { data, loading, error } = useQuery(INSUMOS_QUERY, { fetchPolicy: "network-only" });
+  const { data, loading, error, refetch } = useQuery(INSUMOS_QUERY, { fetchPolicy: "network-only" });
+  const [crearInsumo, { loading: guardando }] = useMutation(CREAR_INSUMO);
   const insumos = data?.insumos || [];
+  const guardarInsumo = async (e) => {
+    e.preventDefault();
+    setErrorFormulario("");
+    try {
+      await crearInsumo({ variables: {
+        nombre: form.nombre.trim(), tipo: form.tipo, presentacion: form.presentacion.trim(),
+        stock: Number(form.stock), stockMinimo: Number(form.stockMinimo),
+        precioUnitario: Number(form.precioUnitario), fechaVencimiento: form.fechaVencimiento || null,
+      } });
+      setModalOpen(false);
+      setForm(FORM_VACIO);
+      await refetch();
+    } catch (err) {
+      setErrorFormulario(err.message);
+    }
+  };
 
   // Lógica de filtrado combinada (búsqueda + tipo)
   const insumosFiltrados = insumos.filter((i) => {
@@ -73,7 +101,7 @@ export default function Insumos() {
   return (
     <div className="space-y-6">
       {/* HEADER */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 shadow-sm sm:p-6">
         <div>
           <h1 className="text-3xl md:text-4xl font-black text-[var(--text-primary)] tracking-tight flex items-center gap-3">
             <Package className="w-8 h-8 text-[var(--accent)]" /> Insumos
@@ -82,6 +110,7 @@ export default function Insumos() {
             Gestiona el inventario de alimentos, medicamentos e insumos generales.
           </p>
         </div>
+        {puedeCrear && <button onClick={() => { setErrorFormulario(""); setModalOpen(true); }} className="btn-primary shrink-0"><Plus className="h-5 w-5" /> Nuevo insumo</button>}
       </div>
 
       {error && (
@@ -144,8 +173,11 @@ export default function Insumos() {
               <tbody>
                 {insumosFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-8 text-center text-[var(--text-secondary)]">
-                      No se encontraron insumos {filtroTipo ? `de tipo "${filtroTipo}"` : ""}.
+                    <td colSpan={5} className="p-10 text-center text-[var(--text-secondary)]">
+                      <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--bg-main)]"><Boxes className="h-6 w-6" /></div>
+                      <p className="font-bold text-[var(--text-primary)]">{insumos.length === 0 ? "Aún no hay insumos registrados" : "No encontramos resultados"}</p>
+                      <p className="mt-1 text-sm">{insumos.length === 0 ? "Agrega alimentos, medicamentos o materiales para empezar a controlar el inventario." : "Prueba cambiando el texto o el tipo seleccionado."}</p>
+                      {puedeCrear && insumos.length === 0 && <button onClick={() => setModalOpen(true)} className="btn-primary mt-4"><Plus className="h-4 w-4" /> Agregar primer insumo</button>}
                     </td>
                   </tr>
                 ) : (
@@ -179,6 +211,22 @@ export default function Insumos() {
           </div>
         </div>
       )}
+
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Nuevo insumo">
+        <form onSubmit={guardarInsumo} className="space-y-4">
+          <div><label className="mb-1 block text-sm font-bold">Nombre *</label><input className="input-field" required maxLength={120} autoFocus placeholder="Ej. Alimento de postura" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} /></div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div><label className="mb-1 block text-sm font-bold">Tipo *</label><select className="input-field" value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}><option value="alimento">Alimento</option><option value="medicamento">Medicamento</option><option value="vacuna">Vacuna</option><option value="vitamina">Vitamina</option><option value="otro">Otro</option></select></div>
+            <div><label className="mb-1 block text-sm font-bold">Presentación</label><input className="input-field" placeholder="Ej. Saco de 40 kg" value={form.presentacion} onChange={(e) => setForm({ ...form, presentacion: e.target.value })} /></div>
+            <div><label className="mb-1 block text-sm font-bold">Stock inicial *</label><input type="number" min="0" step="0.01" className="input-field" required value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></div>
+            <div><label className="mb-1 block text-sm font-bold">Alerta de stock mínimo *</label><input type="number" min="0" step="0.01" className="input-field" required value={form.stockMinimo} onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })} /></div>
+            <div><label className="mb-1 block text-sm font-bold">Precio unitario (Bs.) *</label><input type="number" min="0" step="0.01" className="input-field" required value={form.precioUnitario} onChange={(e) => setForm({ ...form, precioUnitario: e.target.value })} /></div>
+            <div><label className="mb-1 block text-sm font-bold">Fecha de vencimiento</label><input type="date" className="input-field" value={form.fechaVencimiento} onChange={(e) => setForm({ ...form, fechaVencimiento: e.target.value })} /></div>
+          </div>
+          {errorFormulario && <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-3 text-sm text-red-600">{errorFormulario}</div>}
+          <div className="flex justify-end gap-3 border-t border-[var(--border-color)] pt-4"><button type="button" className="btn-secondary" onClick={() => setModalOpen(false)}><X className="h-4 w-4" /> Cancelar</button><button type="submit" disabled={guardando} className="btn-primary"><Plus className="h-4 w-4" />{guardando ? "Guardando..." : "Guardar insumo"}</button></div>
+        </form>
+      </Modal>
     </div>
   );
 }

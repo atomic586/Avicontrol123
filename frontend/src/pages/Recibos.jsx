@@ -281,7 +281,7 @@ export default function Recibos() {
 // ============================================================
 // MODAL CREAR RECIBO
 // ============================================================
-function ModalCrearRecibo({ granja, onClose, onSuccess }) {
+function ModalCrearRecibo({ granja: _granja, onClose, onSuccess }) {
   const [tipo, setTipo] = useState("venta");
   const [numero, setNumero] = useState("");
   const [fecha, setFecha] = useState(new Date().toISOString().split("T")[0]);

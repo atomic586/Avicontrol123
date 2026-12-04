@@ -24,9 +24,7 @@ const authLink = setContext((operation, { headers }) => {
   return { headers: newHeaders };
 });
 
-const errorLink = onError(({ graphQLErrors, networkError, operation }) => {
-  // ... tu lógica de error (sin cambios)
-});
+const errorLink = onError(() => {});
 
 export const client = new ApolloClient({
   link: from([errorLink, authLink, uploadLink]),

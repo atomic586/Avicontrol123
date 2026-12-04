@@ -148,7 +148,7 @@ const ESTADOS_ENTREGA = {
 // COMPONENTE PRINCIPAL
 // ============================================================
 export default function PedidosEntregas() {
-  const { tieneRol, usuario } = useAuth();
+  const { tieneRol } = useAuth();
   const esSuperadmin = tieneRol(["superadmin"]);
   const puedeEditar = tieneRol(["superadmin", "admin_granja", "encargado_ventas"]);
 
